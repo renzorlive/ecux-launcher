@@ -44,6 +44,10 @@ pub const CP_DIRS: &[&str] = &[
 /// Windows `CREATE_NO_WINDOW` creation flag.
 pub const NO_WINDOW: u32 = 0x0800_0000;
 
+/// `decrypt.js` finished, but some files could not be decrypted (ERR lines in its log; the next run retries them):
+/// keep what was decrypted instead of failing the whole step (same as `esys.DECRYPT_SOME_FAILED`).
+pub const DECRYPT_SOME_FAILED: i32 = 3;
+
 /// Last Java major version that bundles Nashorn (removed in Java 15).
 pub const NASHORN_LAST: u32 = 14;
 

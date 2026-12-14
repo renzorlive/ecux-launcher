@@ -219,10 +219,24 @@ pub fn decrypt(paths: &Paths, out: &mut impl FnMut(&str)) -> Result<()> {
         paths.fafp.to_string_lossy().into_owned(),
     ];
     let rc = esys::run_script(paths, &script, &args, Some(&log_path), |line| out(line))?;
-    if rc != 0 {
-        bail!("decrypt failed (exit {rc}); see {}", log_path.display());
+    if let Some(note) = decrypt_outcome(rc, &log_path)? {
+        out(&note);
     }
     Ok(())
+}
+
+/// What a `decrypt.js` exit code means for the step: `Ok(None)` all decrypted, `Ok(Some(note))` some files failed
+/// but the rest was written (keep going, the next run retries them), `Err` the run itself failed.
+pub fn decrypt_outcome(rc: i32, log_path: &Path) -> Result<Option<String>> {
+    match rc {
+        0 => Ok(None),
+        esys::DECRYPT_SOME_FAILED => Ok(Some(format!(
+            "Some CAFD files could not be decrypted (ERR lines in {}); building with the rest. \
+             The next build tries them again.",
+            log_path.display()
+        ))),
+        _ => bail!("decrypt failed (exit {rc}); see {}", log_path.display()),
+    }
 }
 
 /// Return `true` when local or contributed cheat sheets exist.
@@ -587,9 +601,8 @@ pub fn ensure_backup_defs(
                 filter_csv,
             ];
             let rc = esys::run_script(paths, &script, &script_args, Some(&log_path), |_| {})?;
-            if rc != 0 {
-                bail!("decrypt failed (exit {rc}); see {}", log_path.display());
-            }
+            // some versions failed: build the others (they stay missing and are tried again next time)
+            decrypt_outcome(rc, &log_path)?;
             Ok(())
         },
         |bcache, tmp_db| {

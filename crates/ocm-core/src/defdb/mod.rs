@@ -1324,6 +1324,18 @@ mod tests {
         assert!(!needs_refresh(&p01));
     }
 
+    /// Build definitions keeps what decrypt.js decrypted when only some files failed (exit 3); other failures stop.
+    /// Mirrors tests/test_decrypt_exit.py.
+    #[test]
+    fn decrypt_exit_codes() {
+        let log = Path::new("decrypt.log");
+        assert!(pipeline::decrypt_outcome(0, log).unwrap().is_none());
+        let note = pipeline::decrypt_outcome(crate::esys::DECRYPT_SOME_FAILED, log).unwrap().unwrap();
+        assert!(note.starts_with("Some CAFD files could not be decrypted"));
+        assert!(pipeline::decrypt_outcome(1, log).is_err());
+        assert!(pipeline::decrypt_outcome(102, log).is_err());
+    }
+
     #[test]
     fn query_ncd_read_predict_and_compare() {
         let tmp = TempDir::new().unwrap();

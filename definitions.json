@@ -1,6 +1,6 @@
 {
- "version": "2026.12.14.5",
- "date": "2026-12-14T19:17:38Z",
+ "version": "2026.12.14.6",
+ "date": "2026-12-14T19:35:26Z",
  "files": {
   "data/contexts/G20_LCI_ECE_320i_11FF.xml": "f621bfff2f28901354255ca0aa8813ae2d19cf7c1374d978c8b16aa5b2cfe5ee",
   "data/contexts/G20_LCI_US_330ixDrive_89FF.xml": "3bd5e3d83ecbd0503f18f3c57680cf1643e38f1bf9341c0bed12877df973592a",
@@ -1513,6 +1513,7 @@
   "names/cheatsheet/fdl_names.tsv": "236d8e6ec0db4a8153d7f79c150e63081022bb9c461c78006db321625b183ecb",
   "names/legacy_FLM2.tsv": "e85a8655013cc6bfeef6d9d34ceccd6e4cc0b84ebbd053897571af4913bdbece",
   "names/versioned/ASD.tsv": "8a637022edae35b5860129de531323d74fcfef3a41f0b32d32ca9f0ff9063306",
+  "names/versioned/BDC_01.tsv": "1473cc3899ab3e1ba479a3ec64001bf16850a204d3b62b18a5e9e0cc6da9704c",
   "names/versioned/EPS.tsv": "27e1a8ca668e81cd1ef91a79c3b0fd4a0cbbe4c59f3d8ef24b91148481e4fd0b",
   "names/versioned/GHAS.tsv": "4939e1a5943210958c8e6c797f09a90242c17d912f7bca8643ba52f71c374d9c",
   "names/versioned/HU_NBT_EVO.tsv": "800c7d219eeed037179b1a537ae15b7e6cee74a4a7e08767dab184d7e7a3c077",

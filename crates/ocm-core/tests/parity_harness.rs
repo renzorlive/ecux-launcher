@@ -49,142 +49,29 @@ fn write_gz(path: &Path, content: &str) {
     enc.finish().unwrap();
 }
 
-/// Verify two exported XML files are byte-identical, allowing ONLY equal-frequency
-/// tie-breaking differences in the `driven by <c1>,<c2>,...` suffix (caused by Python's
-/// `Counter.update(set(cl))` iterating CPython's internal int-set hash bucket order)
-/// or semantically identical commuted-OR prime implicants in Quine-McCluskey minimization.
-fn verify_xml_parity(name: &str, py_bytes: &[u8], rs_bytes: &[u8]) -> Result<(usize, usize), String> {
+/// Verify two exported XML files are byte-identical. Nothing is excused: function hints (`driven by`) follow
+/// CPython's set order (`relabel::cpython_set_order`), and E-Sys Plus names need every value code named, as in
+/// Python. On a mismatch, report the first differing lines.
+fn verify_xml_parity(name: &str, py_bytes: &[u8], rs_bytes: &[u8]) -> Result<(), String> {
     if py_bytes == rs_bytes {
-        return Ok((0, 0));
-    }
-    if name.starts_with("FP_") {
-        return Err(format!(
-            "{name}: FP XML must be 100% byte-identical (len py={} rs={})",
-            py_bytes.len(),
-            rs_bytes.len()
-        ));
+        return Ok(());
     }
     let sa = String::from_utf8_lossy(py_bytes);
     let sb = String::from_utf8_lossy(rs_bytes);
     let la: Vec<&str> = sa.split('\n').collect();
     let lb: Vec<&str> = sb.split('\n').collect();
-    if la.len() != lb.len() {
-        return Err(format!(
-            "{name}: line count differs (py={} rs={})",
-            la.len(),
-            lb.len()
-        ));
-    }
-    let mut hint_tie_diffs = 0usize;
-    let mut qm_commute_diffs = 0usize;
-    let mut other_diffs = Vec::new();
-    for (i, (&x, &y)) in la.iter().zip(lb.iter()).enumerate() {
-        if x == y {
-            continue;
-        }
-        // Check 1: identical line except `driven by ...` criteria tie order at end of comment attr
-        if let (Some(px), Some(py_pos)) = (x.find("driven by "), y.find("driven by ")) {
-            if x[..px] == y[..py_pos] && x.ends_with(">\r") && y.ends_with(">\r") {
-                let hx = &x[px + 10..x.len() - 3];
-                let hy = &y[py_pos + 10..y.len() - 3];
-                // Both must have same number of criteria (up to 4) and same quote terminator
-                if x.as_bytes()[x.len() - 3] == y.as_bytes()[y.len() - 3]
-                    && hx.split(',').count() == hy.split(',').count()
-                {
-                    hint_tie_diffs += 1;
-                    continue;
-                }
-            }
-        }
-        // Check 2: identical <Value ...> except commuted top-level ` | ` DNF terms inside `[...]`
-        if let (Some(bx), Some(by)) = (x.find('['), y.find('[')) {
-            if x[..=bx] == y[..=by] {
-                if let (Some(ex), Some(ey)) = (x.rfind(']'), y.rfind(']')) {
-                    if x[ex..] == y[ey..] {
-                        let mut tx: Vec<&str> = x[bx + 1..ex].split(" | ").collect();
-                        let mut ty: Vec<&str> = y[by + 1..ey].split(" | ").collect();
-                        tx.sort();
-                        ty.sort();
-                        if tx == ty {
-                            qm_commute_diffs += 1;
-                            continue;
-                        }
-                    }
-                }
-            }
-        }
-        // Check 3: Rust-native single-function transferred group improvement over the Python
-        // baseline: Python left a placeholder name (`<prefix>_<s>_<e>_<mask>`) or bare
-        // `wert_NN [...]`, while Rust named it from `transferred/` with ` (?)` + `TRANSFER_NOTE`
-        // (and any matching value names), preserving `start`/`end`/`mask`/`idx`/`code`.
-        if x.trim_start().starts_with("<Function ") && y.trim_start().starts_with("<Function ") {
-            let x_attr = |k: &str| {
-                x.find(k).and_then(|p| {
-                    let rest = &x[p + k.len()..];
-                    rest.find('"').map(|e| &rest[..e])
-                })
-            };
-            let y_attr = |k: &str| {
-                y.find(k).and_then(|p| {
-                    let rest = &y[p + k.len()..];
-                    rest.find('"').map(|e| &rest[..e])
-                })
-            };
-            let same_field = x_attr("start=\"") == y_attr("start=\"")
-                && x_attr("end=\"") == y_attr("end=\"")
-                && x_attr("mask=\"") == y_attr("mask=\"");
-            if same_field {
-                let xn = x_attr("name=\"").unwrap_or("");
-                let yn = y_attr("name=\"").unwrap_or("");
-                let yc = y_attr("comment=\"").unwrap_or("");
-                // 3a: placeholder -> transferred ` (?)` name
-                let is_placeholder_fn = xn.split('_').rev().take(3).all(|p| !p.is_empty() && p.bytes().all(|b| b.is_ascii_digit()));
-                if is_placeholder_fn && yn.ends_with(" (?)") && yc.contains("Name from E-Sys Plus's reference CAFD") {
-                    continue;
-                }
-                // 3b: same transferred ` (?)` name where Rust preserved a comment-only override note before TRANSFER_NOTE
-                let xc = x_attr("comment=\"").unwrap_or("");
-                if xn == yn
-                    && xn.ends_with(" (?)")
-                    && xc.starts_with("Name from E-Sys Plus's reference CAFD")
-                    && yc.contains(" | Name from E-Sys Plus's reference CAFD")
-                {
-                    continue;
-                }
-            }
-        }
-        if x.trim_start().starts_with("<Value ") && y.trim_start().starts_with("<Value ") {
-            if let (Some(xl), Some(yl)) = (x.find("label=\""), y.find("label=\"")) {
-                if x[..xl] == y[..yl] {
-                    let xval = &x[xl + 7..x.len() - 5];
-                    let yval = &y[yl + 7..y.len() - 5];
-                    // Python: `wert_NN [hint]` -> Rust: `wert_NN <transferred_name> [hint]`
-                    if let (Some(xb), Some(yb)) = (xval.find('['), yval.find('[')) {
-                        let x_prefix = xval[..xb].trim();
-                        if x_prefix.starts_with("wert_")
-                            && !x_prefix.contains(' ')
-                            && yval[..yb].starts_with(x_prefix)
-                            && xval[xb..] == yval[yb..]
-                        {
-                            continue;
-                        }
-                    }
-                }
-            }
-        }
-        if other_diffs.len() < 5 {
-            other_diffs.push(format!("  line {}:\n    PY: {:?}\n    RS: {:?}", i + 1, x, y));
+    let mut diffs = Vec::new();
+    for (i, (x, y)) in la.iter().zip(lb.iter()).enumerate() {
+        if x != y && diffs.len() < 5 {
+            diffs.push(format!("  line {}:\n    PY: {:?}\n    RS: {:?}", i + 1, x, y));
         }
     }
-    if other_diffs.is_empty() {
-        Ok((hint_tie_diffs, qm_commute_diffs))
-    } else {
-        Err(format!(
-            "{name}: {} unexpected diffs (hint_tie_diffs={hint_tie_diffs}, qm_commute_diffs={qm_commute_diffs}):\n{}",
-            other_diffs.len(),
-            other_diffs.join("\n")
-        ))
-    }
+    Err(format!(
+        "{name}: not byte-identical (lines py={} rs={}):\n{}",
+        la.len(),
+        lb.len(),
+        diffs.join("\n")
+    ))
 }
 
 /// Compare every generated XML file in `py_dir` and `rs_dir`.
@@ -207,17 +94,11 @@ fn assert_dirs_byte_identical(py_dir: &Path, rs_dir: &Path, label: &str) {
     assert!(!py_files.is_empty(), "[{label}] expected at least one XML");
 
     let mut mismatched = Vec::new();
-    let mut total_hint_ties = 0usize;
-    let mut total_qm_commutes = 0usize;
     for name in &py_files {
         let py_bytes = fs::read(py_dir.join(name)).unwrap();
         let rs_bytes = fs::read(rs_dir.join(name)).unwrap();
-        match verify_xml_parity(name, &py_bytes, &rs_bytes) {
-            Ok((ht, qm)) => {
-                total_hint_ties += ht;
-                total_qm_commutes += qm;
-            }
-            Err(e) => mismatched.push(e),
+        if let Err(e) = verify_xml_parity(name, &py_bytes, &rs_bytes) {
+            mismatched.push(e);
         }
     }
     assert!(
@@ -228,7 +109,7 @@ fn assert_dirs_byte_identical(py_dir: &Path, rs_dir: &Path, label: &str) {
         mismatched.join("\n\n")
     );
     eprintln!(
-        "  VERIFIED [{label}]: {} XML files matched (0 functional diffs; {total_hint_ties} CPython set-order hint ties, {total_qm_commutes} QM commuted-ORs)",
+        "  VERIFIED [{label}]: {} XML files byte-identical",
         py_files.len()
     );
 }

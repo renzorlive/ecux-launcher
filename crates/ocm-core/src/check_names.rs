@@ -514,8 +514,7 @@ fn collect_attrs(
     for attr_res in e.attributes() {
         let attr = attr_res.map_err(|err| err.to_string())?;
         let key = String::from_utf8_lossy(attr.key.local_name().as_ref()).into_owned();
-        let val = attr
-            .decode_and_unescape_value(reader.decoder())
+        let val = crate::xmlattr::value(&attr, reader.decoder())
             .map_err(|err| err.to_string())?
             .into_owned();
         map.insert(key, val);

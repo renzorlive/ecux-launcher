@@ -607,7 +607,7 @@ fn load_fpdef_xml(path: &Path, crits: &mut HashMap<i64, CritRecord>) -> Result<(
                     let mut val: Option<i64> = None;
                     for a in e.attributes().flatten() {
                         if a.key.local_name().as_ref() == b"val" {
-                            if let Ok(s) = a.decode_and_unescape_value(reader.decoder()) {
+                            if let Ok(s) = crate::xmlattr::value(&a, reader.decoder()) {
                                 val = s.parse::<i64>().ok();
                             }
                         }
@@ -620,12 +620,12 @@ fn load_fpdef_xml(path: &Path, crits: &mut HashMap<i64, CritRecord>) -> Result<(
                         for a in e.attributes().flatten() {
                             match a.key.local_name().as_ref() {
                                 b"val" => {
-                                    if let Ok(s) = a.decode_and_unescape_value(reader.decoder()) {
+                                    if let Ok(s) = crate::xmlattr::value(&a, reader.decoder()) {
                                         cv = s.parse::<i64>().ok();
                                     }
                                 }
                                 b"name" => {
-                                    if let Ok(s) = a.decode_and_unescape_value(reader.decoder()) {
+                                    if let Ok(s) = crate::xmlattr::value(&a, reader.decoder()) {
                                         name = Some(s.into_owned());
                                     }
                                 }
@@ -647,12 +647,12 @@ fn load_fpdef_xml(path: &Path, crits: &mut HashMap<i64, CritRecord>) -> Result<(
                         for a in e.attributes().flatten() {
                             match a.key.local_name().as_ref() {
                                 b"val" => {
-                                    if let Ok(s) = a.decode_and_unescape_value(reader.decoder()) {
+                                    if let Ok(s) = crate::xmlattr::value(&a, reader.decoder()) {
                                         cv = s.parse::<i64>().ok();
                                     }
                                 }
                                 b"name" => {
-                                    if let Ok(s) = a.decode_and_unescape_value(reader.decoder()) {
+                                    if let Ok(s) = crate::xmlattr::value(&a, reader.decoder()) {
                                         name = Some(s.into_owned());
                                     }
                                 }
@@ -690,7 +690,7 @@ pub fn load_fp(path: &Path) -> Result<FpMap> {
     let get_val_attr = |e: &quick_xml::events::BytesStart<'_>, r: &Reader<&[u8]>| -> Option<i64> {
         for a in e.attributes().flatten() {
             if a.key.local_name().as_ref() == b"val" {
-                if let Ok(s) = a.decode_and_unescape_value(r.decoder()) {
+                if let Ok(s) = crate::xmlattr::value(&a, r.decoder()) {
                     return s.parse::<i64>().ok();
                 }
             }

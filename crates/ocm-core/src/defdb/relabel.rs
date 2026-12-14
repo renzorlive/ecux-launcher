@@ -73,7 +73,7 @@ pub fn load_svt_ecus(paths: &[PathBuf]) -> HashMap<String, BTreeSet<String>> {
                             cur_base = None;
                             for a in e.attributes().flatten() {
                                 if a.key.local_name().as_ref() == b"baseVariant" {
-                                    if let Ok(v) = a.decode_and_unescape_value(reader.decoder()) {
+                                    if let Ok(v) = crate::xmlattr::value(&a, reader.decoder()) {
                                         cur_base = Some(v.into_owned());
                                     }
                                 }
@@ -267,6 +267,85 @@ pub fn trim_unicode(s: &str, n: usize) -> String {
 }
 
 /// Compute the derived value label (`wert_NN [...]`) matching `ocm/build_defdb.py::value_label`.
+/// The order CPython 3 iterates `set(cl)` for a list of non-negative ints (`hash(n) == n % (2**61 - 1)`).
+///
+/// `relabel` (build_defdb.py) hints a function with `Counter.update(set(cl))` per value and
+/// `most_common(4)`: criteria with equal counts come out in first-seen order, and within one value that order is
+/// the set's table order, not the rule's. Emulating the table (8 slots, linear probes of 9, perturbation shift 5,
+/// resize at 3/5 full to the next power of two above `used * 4`) keeps every `driven by` hint byte-identical to
+/// the Python build. Checked against CPython 3.13 on 200,000 random lists (0 mismatches).
+pub fn cpython_set_order(cl: &[i64]) -> Vec<i64> {
+    const LINEAR_PROBES: usize = 9;
+    const PERTURB_SHIFT: u32 = 5;
+    const MINSIZE: usize = 8;
+    const PHASH: i64 = (1i64 << 61) - 1;
+    if cl.iter().any(|&c| c < 0) {
+        // never happens for criterion numbers; keep the old first-seen order rather than guess
+        let mut seen = HashSet::new();
+        return cl.iter().copied().filter(|c| seen.insert(*c)).collect();
+    }
+    let hash = |n: i64| (n % PHASH) as u64;
+    fn insert_clean(table: &mut [Option<i64>], mask: usize, key: i64, hs: u64) {
+        let mut perturb = hs;
+        let mut i = (hs as usize) & mask;
+        loop {
+            if table[i].is_none() {
+                table[i] = Some(key);
+                return;
+            }
+            if i + LINEAR_PROBES <= mask {
+                for j in 1..=LINEAR_PROBES {
+                    if table[i + j].is_none() {
+                        table[i + j] = Some(key);
+                        return;
+                    }
+                }
+            }
+            perturb >>= PERTURB_SHIFT;
+            i = (i.wrapping_mul(5).wrapping_add(1).wrapping_add(perturb as usize)) & mask;
+        }
+    }
+    let mut mask = MINSIZE - 1;
+    let mut table: Vec<Option<i64>> = vec![None; MINSIZE];
+    let (mut fill, mut used) = (0usize, 0usize);
+    for &key in cl {
+        let hs = hash(key);
+        let mut i = (hs as usize) & mask;
+        let mut perturb = hs;
+        let slot = 'probe: loop {
+            let probes = if i + LINEAR_PROBES <= mask { LINEAR_PROBES } else { 0 };
+            for j in i..=i + probes {
+                match table[j] {
+                    None => break 'probe Some(j),
+                    Some(k) if k == key => break 'probe None,
+                    _ => {}
+                }
+            }
+            perturb >>= PERTURB_SHIFT;
+            i = (i.wrapping_mul(5).wrapping_add(1).wrapping_add(perturb as usize)) & mask;
+        };
+        let Some(j) = slot else { continue };
+        table[j] = Some(key);
+        fill += 1;
+        used += 1;
+        if fill * 5 < mask * 3 {
+            continue;
+        }
+        let minused = if used > 50_000 { used * 2 } else { used * 4 };
+        let mut newsize = MINSIZE;
+        while newsize <= minused {
+            newsize <<= 1;
+        }
+        let old = std::mem::replace(&mut table, vec![None; newsize]);
+        mask = newsize - 1;
+        for k in old.into_iter().flatten() {
+            insert_clean(&mut table, mask, k, hash(k));
+        }
+        fill = used;
+    }
+    table.into_iter().flatten().collect()
+}
+
 pub fn value_label(idx: i64, is_default: bool, rd: Option<&str>, series: &str) -> String {
     let tag = format!("wert_{:02}", idx + 1);
     if rd == Some("fixed") {
@@ -925,19 +1004,6 @@ pub fn apply_transferred(con: &mut Connection, tidx: &HashMap<String, PackData>)
             res
         };
 
-        let dg_fn_count: HashMap<i64, usize> = {
-            let mut stmt = con.prepare(
-                "SELECT f.dg_pk, count(*) FROM func f JOIN cafd c ON c.pk=f.cafd_pk \
-                 WHERE c.cafd_id=? GROUP BY f.dg_pk",
-            )?;
-            let res = stmt
-                .query_map([cid.as_str()], |r| {
-                    Ok((r.get::<_, i64>(0)?, r.get::<_, i64>(1)? as usize))
-                })?
-                .collect::<std::result::Result<HashMap<_, _>, _>>()?;
-            res
-        };
-
         let mut vals_by_fn: HashMap<i64, Vec<(i64, i64, String, Option<String>, Option<String>)>> =
             HashMap::new();
         {
@@ -967,7 +1033,6 @@ pub fn apply_transferred(con: &mut Connection, tidx: &HashMap<String, PackData>)
 
         let funcs: Vec<(
             i64,
-            i64,
             String,
             i64,
             i64,
@@ -976,7 +1041,7 @@ pub fn apply_transferred(con: &mut Connection, tidx: &HashMap<String, PackData>)
             Option<String>,
         )> = {
             let mut stmt = con.prepare(
-                "SELECT f.pk, f.dg_pk, f.address, f.start, f.end, f.mask, f.name_source, f.comment \
+                "SELECT f.pk, f.address, f.start, f.end, f.mask, f.name_source, f.comment \
                  FROM func f JOIN cafd c ON c.pk=f.cafd_pk \
                  WHERE c.cafd_id=? AND (f.name_source='derived' OR \
                  (f.name_source IN ('contributed', 'sheet', 'cheatsheet', 'legacy') AND f.name LIKE ?))",
@@ -985,20 +1050,19 @@ pub fn apply_transferred(con: &mut Connection, tidx: &HashMap<String, PackData>)
                 .query_map(params![cid.as_str(), like_pat.as_str()], |r| {
                     Ok((
                         r.get::<_, i64>(0)?,
-                        r.get::<_, i64>(1)?,
-                        r.get::<_, String>(2)?,
+                        r.get::<_, String>(1)?,
+                        r.get::<_, i64>(2)?,
                         r.get::<_, i64>(3)?,
-                        r.get::<_, i64>(4)?,
-                        r.get::<_, Option<String>>(5)?.unwrap_or_default(),
-                        r.get::<_, String>(6)?,
-                        r.get::<_, Option<String>>(7)?,
+                        r.get::<_, Option<String>>(4)?.unwrap_or_default(),
+                        r.get::<_, String>(5)?,
+                        r.get::<_, Option<String>>(6)?,
                     ))
                 })?
                 .collect::<std::result::Result<Vec<_>, _>>()?;
             res
         };
 
-        for (fpk, dg_pk, addr, st, en, mk, _src, cmt) in funcs {
+        for (fpk, addr, st, en, mk, src, cmt) in funcs {
             let mk_norm = untrimmed::norm_mask(&mk);
             let k = (st, en, mk_norm.clone());
             let v = vals_by_fn.get(&fpk).map(Vec::as_slice).unwrap_or(&[]);
@@ -1010,18 +1074,17 @@ pub fn apply_transferred(con: &mut Connection, tidx: &HashMap<String, PackData>)
                     .and_then(|h| pack.groups.get(&(addr.clone(), h.clone())))
                 {
                     if let Some(fn_name) = g.functions.get(&k) {
-                        let single_fn_group =
-                            dg_fn_count.get(&dg_pk).copied() == Some(1) && g.functions.len() == 1;
-                        let all_codes_named = hexes
+                        if hexes
                             .iter()
-                            .all(|hx| g.values.contains_key(&(st, en, mk_norm.clone(), hx.clone())));
-                        if all_codes_named || single_fn_group {
+                            .all(|hx| g.values.contains_key(&(st, en, mk_norm.clone(), hx.clone())))
+                        {
                             let vnames: HashMap<String, String> = hexes
                                 .iter()
-                                .filter_map(|hx| {
-                                    g.values
-                                        .get(&(st, en, mk_norm.clone(), hx.clone()))
-                                        .map(|vn| (hx.clone(), vn.clone()))
+                                .map(|hx| {
+                                    (
+                                        hx.clone(),
+                                        g.values[&(st, en, mk_norm.clone(), hx.clone())].clone(),
+                                    )
                                 })
                                 .collect();
                             Some((fn_name.clone(), vnames))
@@ -1040,9 +1103,11 @@ pub fn apply_transferred(con: &mut Connection, tidx: &HashMap<String, PackData>)
             let Some((n, vnames)) = matched else {
                 continue;
             };
-            // Preserve comment-only override notes (e.g. cheat sheet descriptions) even when
-            // the function itself was still `derived`; strip only any unverified-source boilerplate.
-            let keep = strip_unverified_note(cmt.as_deref());
+            let keep = if src != "derived" {
+                strip_unverified_note(cmt.as_deref())
+            } else {
+                ""
+            };
             let new_cmt = join_comments(&[Some(keep), Some(TRANSFER_NOTE)]);
             fupd.push((mark(&n), new_cmt, fpk));
 
@@ -1581,16 +1646,14 @@ pub fn relabel(
             Some((rd, cl)) => (rd.as_deref(), cl.as_slice()),
             None => (None, &[]),
         };
-        let mut seen_this_val: HashSet<i64> = HashSet::new();
-        for &c in cl_slice {
-            if seen_this_val.insert(c) {
-                let entry = cnt.entry(c).or_insert_with(|| {
-                    let s = seq;
-                    seq += 1;
-                    (0, s)
-                });
-                entry.0 += 1;
-            }
+        // Python: cnt.update(set(cl)) - each criterion once per value, in CPython's set order
+        for c in cpython_set_order(cl_slice) {
+            let entry = cnt.entry(c).or_insert_with(|| {
+                let s = seq;
+                seq += 1;
+                (0, s)
+            });
+            entry.0 += 1;
         }
         let lab = value_label(idx, is_def, rd_opt, label_series);
         let used = i64::from(is_def || !matches!(rd_opt, None | Some("never") | Some("")));
@@ -1635,64 +1698,81 @@ pub fn relabel(
 }
 
 #[cfg(test)]
-mod tests {
+mod set_order_tests {
+    use super::cpython_set_order;
+
+    #[test]
+    fn matches_cpython_set_iteration_order() {
+        // (input list, list(set(input)) from CPython 3.13)
+        let cases: &[(&[i64], &[i64])] = &[
+            (&[3868, 3109, 1719, 768, 3996, 232, 3193, 3545, 4976, 17], &[768, 3868, 3109, 232, 3545, 4976, 17, 1719, 3193, 3996]),
+            (&[117, 52, 162, 15, 11, 13, 277, 4, 195, 110], &[162, 195, 4, 11, 13, 110, 15, 52, 117, 277]),
+            (&[8, 3, 7, 7, 8, 3, 5, 3], &[8, 3, 5, 7]),
+            (&[58, 37, 2, 53, 12, 23, 37, 15, 42, 54, 24, 38, 36, 63, 50, 4, 61, 31, 51, 53, 22, 46, 47, 11, 56, 13, 20, 50, 47, 62, 3, 60, 5, 39, 50, 21, 21, 29, 1, 25], &[1, 2, 3, 4, 5, 11, 12, 13, 15, 20, 21, 22, 23, 24, 25, 29, 31, 36, 37, 38, 39, 42, 46, 47, 50, 51, 53, 54, 56, 58, 60, 61, 62, 63]),
+            (&[30431, 53012, 67341, 45065, 46304, 60179, 35294, 748, 50290, 67174, 16940, 67984, 26933, 55848, 7356], &[46304, 67174, 55848, 45065, 748, 67341, 16940, 67984, 50290, 60179, 53012, 26933, 7356, 35294, 30431]),
+            (&[291, 283, 102, 258, 211, 248, 182, 212, 177, 0], &[0, 258, 291, 102, 177, 211, 212, 182, 248, 283]),
+            (&[43402, 60050, 3666, 30094, 23227, 23695, 12006, 33461, 4254, 9234, 10909, 2187, 59375, 1908, 36857], &[12006, 43402, 2187, 30094, 23695, 59375, 3666, 60050, 9234, 33461, 1908, 36857, 23227, 10909, 4254]),
+            (&[34, 37, 58, 41, 63, 60, 14, 3, 39, 49, 43, 53, 24, 33, 13], &[33, 34, 3, 37, 39, 41, 43, 13, 14, 49, 53, 24, 58, 60, 63]),
+            (&[4, 20, 57, 54, 28, 57, 28, 3], &[3, 4, 20, 54, 57, 28]),
+            (&[42106, 55875, 7705, 39138, 16473, 27804, 6218, 40158], &[39138, 55875, 6218, 7705, 16473, 42106, 27804, 40158]),
+            (&[58, 21, 4, 48, 25, 44, 12, 26, 55, 24, 63, 13, 49, 37, 63, 2, 41, 51, 36, 2, 20, 25, 41, 17, 43], &[2, 4, 12, 13, 17, 20, 21, 24, 25, 26, 36, 37, 41, 43, 44, 48, 49, 51, 55, 58, 63]),
+            (&[34, 12, 48, 44, 62, 30, 8, 5], &[34, 5, 8, 12, 44, 48, 30, 62]),
+            (&[8271, 33432, 15455], &[33432, 15455, 8271]),
+            (&[56, 94, 176, 148], &[56, 148, 94, 176]),
+            (&[20, 32], &[32, 20]),
+            (&[27405, 56577, 2728, 29540, 2341], &[56577, 29540, 2341, 2728, 27405]),
+            (&[4, 4], &[4]),
+            (&[4627, 2067, 1068], &[2067, 4627, 1068]),
+            (&[42445, 19772, 51750, 6328, 9494, 12337, 47931, 7602, 66510, 28140, 4914, 11265, 56838, 54810, 9156, 31544, 11889, 55642, 7747, 16226, 29260, 8108, 51993, 6499, 28977, 6105, 17455, 37959, 54937, 18907, 15439, 40433, 23688, 13507, 24624, 48810, 12770, 8229, 7812, 26995], &[11265, 7812, 56838, 23688, 9494, 51993, 54810, 54937, 8229, 51750, 48810, 8108, 17455, 24624, 12337, 7602, 4914, 28977, 31544, 6328, 47931, 19772, 7747, 9156, 13507, 37959, 29260, 42445, 66510, 15439, 6105, 55642, 18907, 16226, 6499, 12770, 28140, 11889, 40433, 26995]),
+            (&[65066, 69693, 56045, 41175, 61027, 59399, 47393, 39291, 32561, 23562, 31994, 10728, 39354, 68838, 64895, 45020, 58829, 37740, 9594, 15475, 67100, 54804, 21621, 44833, 19920, 64089, 55272, 5138, 10173, 41123, 44580, 45898, 65100, 59795, 9012, 12267, 35381, 62141, 8519, 7952], &[59399, 23562, 7952, 5138, 59795, 54804, 67100, 47393, 44833, 41123, 44580, 65066, 32561, 9012, 35381, 39354, 69693, 10173, 62141, 8519, 31994, 45898, 65100, 58829, 19920, 41175, 64089, 45020, 61027, 68838, 10728, 55272, 12267, 37740, 56045, 15475, 21621, 9594, 39291, 64895]),
+            (&[40580, 58411, 37302, 50566, 45482, 2957, 60515, 46591, 22026, 15347, 64709, 7727, 28600, 37674, 16952, 32455, 52153, 51242, 65078, 10561, 21805, 58875, 52644, 36416, 17947, 56429, 36493, 54433, 47024, 49865, 30245, 19781, 10876, 23097, 19830, 30403, 30583, 1581, 63565, 23900], &[40580, 50566, 22026, 2957, 36493, 17947, 54433, 52644, 30245, 45482, 58411, 37674, 51242, 21805, 7727, 47024, 1581, 37302, 65078, 16952, 28600, 52153, 23097, 36416, 10561, 30403, 64709, 19781, 32455, 49865, 63565, 23900, 60515, 56429, 15347, 19830, 30583, 58875, 10876, 46591]),
+        ];
+        for (inp, want) in cases {
+            assert_eq!(&cpython_set_order(inp), want, "set({inp:?})");
+        }
+    }
+}
+
+#[cfg(test)]
+mod transferred_rule_tests {
     use super::*;
     use crate::defdb::schema;
     use crate::untrimmed::{PackData, PackGroup};
 
+    /// Regression (rust-test 8b4048f): a one-function group must not take E-Sys Plus's name when the realigned
+    /// layout doesn't name every value code it has. 000026F7 group 3004 is `0:0:11111111b` in every version, but
+    /// 049_008_008 codes 00/01 (Agent3353: COD_OBD_ON) while the reference names only 2B/2D (MAX_MUX).
     #[test]
-    fn test_apply_transferred_single_function_group_preserves_comment_and_extra_values() {
+    fn single_function_group_still_needs_every_value_code_named() {
         let mut con = Connection::open_in_memory().unwrap();
         con.execute_batch(schema::SCHEMA).unwrap();
         con.execute_batch(
             "CREATE TEMP TABLE dg_hash(dg_pk INTEGER PRIMARY KEY, hash TEXT);
-             INSERT INTO cafd VALUES(1, '000043AF', 16, 20, 0, '016_020_000', 'G020', 'FLM2', 'cafd.xml.gz');
-             INSERT INTO datagroup VALUES(1, 1, '3003', 'USER', 252, NULL, 'Lmm1', 'untrimmed');
-             INSERT INTO func VALUES(1, 1, 1, '3003', 0, 0, 251, 252, '11111111b', 'FF',
-                 'Lmm1_0_251_255', 'derived', 'G20,LCI', 'Welcome light 1/3 [FLM2_Sheet]', 'AA');
-             INSERT INTO val VALUES(1, 1, 0, 'AA', 1, NULL, 'wert_01 [default]', 'derived', 1);
-             INSERT INTO val VALUES(2, 1, 1, 'BB', 0, NULL, 'wert_02 [LCI]', 'derived', 1);",
+             INSERT INTO cafd VALUES(1, '000026F7', 49, 8, 8, '049_008_008', 'G020', 'X', 'x.xml.gz');
+             INSERT INTO datagroup VALUES(1, 1, '3004', 'USER', 1, NULL, 'OBD_ON', 'transferred');
+             INSERT INTO func VALUES(1, 1, 1, '3004', 0, 0, 0, 1, '11111111b', 'FF',
+                 '3004_0_0_255', 'derived', 'US', NULL, '00');
+             INSERT INTO val VALUES(1, 1, 0, '00', 1, NULL, 'wert_01 [default]', 'derived', 1);
+             INSERT INTO val VALUES(2, 1, 1, '01', 0, NULL, 'wert_02 [US]', 'derived', 1);",
         )
         .unwrap();
-
-        let h = untrimmed::layout_hash(&[(0, 251, "11111111b")]);
-        con.execute("INSERT INTO dg_hash VALUES(1, ?)", [&h])
-            .unwrap();
+        let h = untrimmed::layout_hash(&[(0, 0, "11111111b")]);
+        con.execute("INSERT INTO dg_hash VALUES(1, ?)", [&h]).unwrap();
 
         let mut g = PackGroup::default();
-        g.group_name = Some("Lmm1".into());
-        g.functions
-            .insert((0, 251, "11111111b".into()), "Lmm1_Data".into());
-        // Reference only knows code AA, not newer code BB
-        g.values
-            .insert((0, 251, "11111111b".into(), "AA".into()), "Wert_1".into());
-
+        g.group_name = Some("OBD_MULTIPLEXER".into());
+        g.functions.insert((0, 0, "11111111b".into()), "MAX_MUX".into());
+        g.values.insert((0, 0, "11111111b".into(), "2B".into()), "default".into());
+        g.values.insert((0, 0, "11111111b".into(), "2D".into()), "45".into());
         let mut pack = PackData::default();
-        pack.groups.insert(("3003".into(), h), g);
+        pack.groups.insert(("3004".into(), h), g);
         let mut tidx = HashMap::new();
-        tidx.insert("000043AF".to_string(), pack);
+        tidx.insert("000026F7".to_string(), pack);
 
         apply_transferred(&mut con, &tidx).unwrap();
-
-        let (name, src, cmt): (String, String, String) = con
-            .query_row(
-                "SELECT name, name_source, comment FROM func WHERE pk=1",
-                [],
-                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
-            )
+        let (name, src): (String, String) = con
+            .query_row("SELECT name, name_source FROM func WHERE pk=1", [], |r| Ok((r.get(0)?, r.get(1)?)))
             .unwrap();
-        assert_eq!(name, "Lmm1_Data (?)");
-        assert_eq!(src, "transferred");
-        assert!(cmt.starts_with("Welcome light 1/3 [FLM2_Sheet] | "));
-        assert!(cmt.contains(TRANSFER_NOTE));
-
-        let v1: String = con
-            .query_row("SELECT label FROM val WHERE pk=1", [], |r| r.get(0))
-            .unwrap();
-        let v2: String = con
-            .query_row("SELECT label FROM val WHERE pk=2", [], |r| r.get(0))
-            .unwrap();
-        assert_eq!(v1, "wert_01 Wert_1 [default]");
-        assert_eq!(v2, "wert_02 [LCI]");
+        assert_eq!((name.as_str(), src.as_str()), ("3004_0_0_255", "derived"));
     }
 }

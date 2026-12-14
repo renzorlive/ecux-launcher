@@ -10,3 +10,4 @@ pub mod targets;
 pub mod untrimmed;
 pub mod updater;
 pub mod versions;
+pub mod xmlattr;

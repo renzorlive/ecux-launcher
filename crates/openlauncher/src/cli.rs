@@ -135,8 +135,8 @@ pub enum Command {
     /// Import contributed + local FDL cheat sheets into workspace/names_cheats.tsv
     #[command(alias = "cheat_import")]
     CheatImport {
-        /// Optional local cheat sheets directory (overrides config.json)
-        folder: Option<PathBuf>,
+        /// Optional local cheat sheets directory (overrides config.json; "" = none, like cheat_import.py "")
+        folder: Option<String>,
     },
 
     /// Validate community names, contributed XMLs, and untrimmed packs
@@ -1194,7 +1194,7 @@ pub fn run_cli(cmd: Command) -> Result<i32> {
 
         Command::CheatImport { folder } => {
             let paths = Paths::load(&root)?;
-            let files = cheat_import::sheet_files(&paths, folder.as_deref());
+            let files = cheat_import::sheet_files(&paths, folder.as_deref().map(std::path::Path::new));
             if files.is_empty() {
                 println!("No cheat sheet XML files found.");
                 return Ok(0);

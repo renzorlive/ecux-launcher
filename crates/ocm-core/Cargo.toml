@@ -8,8 +8,10 @@ description = "Core engine for OpenLauncher / Open CAFD Map"
 [dependencies]
 anyhow = "1"
 chrono = "0.4"
-flate2 = "1"
+# zlib backend: untrimmed packs must be byte-identical to Python's gzip (zlib 1.3.1, level 9)
+flate2 = { version = "1", features = ["zlib"] }
 hex = "0.4"
+indexmap = "2"
 md-5 = "0.10"
 plist = "1.7"
 quick-xml = "0.37"

@@ -85,8 +85,10 @@ pub fn norm_mask(m: &str) -> String {
 pub fn sheet_files(paths: &Paths, src_override: Option<&Path>) -> Vec<PathBuf> {
     let mut files = paths.contributed_xmls("cheatsheet");
     let local_dir: Option<PathBuf> = match src_override {
-        Some(p) if !p.as_os_str().is_empty() => Some(p.to_path_buf()),
-        _ if !paths.cfg.cheat_sheets_dir.is_empty() => {
+        // an explicit empty folder means "no local folder" (cheat_import.py "" ignores config.json too)
+        Some(p) if p.as_os_str().is_empty() => None,
+        Some(p) => Some(p.to_path_buf()),
+        None if !paths.cfg.cheat_sheets_dir.is_empty() => {
             Some(PathBuf::from(&paths.cfg.cheat_sheets_dir))
         }
         _ => None,
@@ -116,7 +118,7 @@ fn get_attr(e: &BytesStart<'_>, reader: &Reader<&[u8]>, wanted: &str) -> Option<
     for attr_res in e.attributes() {
         if let Ok(attr) = attr_res {
             if attr.key.local_name().as_ref() == wanted.as_bytes() {
-                if let Ok(v) = attr.decode_and_unescape_value(reader.decoder()) {
+                if let Ok(v) = crate::xmlattr::value(&attr, reader.decoder()) {
                     return Some(v.into_owned());
                 }
             }

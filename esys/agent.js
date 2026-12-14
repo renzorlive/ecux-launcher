@@ -658,8 +658,7 @@
             if (eRej) addNote(esysPlusNameNote(eRej));
             untrimmedHits++;
           } else if (tG && tG.F[uKey] && !(uG && uG.F[uKey]) && isPlaceholder(fn.getName())
-                     && ((fns.size() === 1 && Object.keys(tG.F).length === 1)
-                         || namesValues(tG, uKey, fnHexes, true))) {
+                     && namesValues(tG, uKey, fnHexes, true)) {
             // a layout realign decided (ocm/untrimmed.py): its name for this field
             fn.setName(tG.F[uKey] + POS_MARK);
             addNote(TRANSFER_NOTE);

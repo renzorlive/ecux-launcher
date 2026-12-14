@@ -169,7 +169,7 @@ fn get_attr(e: &BytesStart<'_>, reader: &Reader<&[u8]>, wanted: &str) -> Option<
         if let Ok(attr) = attr_res {
             let key = attr.key.local_name();
             if key.as_ref() == wanted.as_bytes() {
-                if let Ok(v) = attr.decode_and_unescape_value(reader.decoder()) {
+                if let Ok(v) = crate::xmlattr::value(&attr, reader.decoder()) {
                     return Some(v.into_owned());
                 }
             }

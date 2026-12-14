@@ -238,7 +238,7 @@ pub fn svt_cafds(path: &Path) -> Result<Vec<(Option<String>, String, String)>> {
                         cur_base = None;
                         for a in e.attributes().flatten() {
                             if a.key.local_name().as_ref() == b"baseVariant" {
-                                if let Ok(v) = a.decode_and_unescape_value(reader.decoder()) {
+                                if let Ok(v) = crate::xmlattr::value(&a, reader.decoder()) {
                                     cur_base = Some(v.into_owned());
                                 }
                             }

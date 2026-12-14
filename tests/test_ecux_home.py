@@ -61,5 +61,24 @@ class Garage(unittest.TestCase):
         self.assertRegex(H.when(0), r"\d{2} \w{3} 19\d\d")
 
 
+class CarPicture(unittest.TestCase):
+    def test_every_size_is_shipped(self):
+        for w in H.CAR_WIDTHS:
+            self.assertTrue(os.path.exists(os.path.join(H.config.ROOT, "assets", f"ecux-car-{w}.png")), w)
+
+    def test_largest_that_fits(self):
+        import tkinter as tk
+        try:
+            root = tk.Tk()
+        except tk.TclError as e:
+            self.skipTest(str(e))
+        try:
+            root.withdraw()
+            self.assertEqual(H.car_image(root, 500).width(), 460)
+            self.assertEqual(H.car_image(root, 100).width(), H.CAR_WIDTHS[0])
+        finally:
+            root.destroy()
+
+
 if __name__ == "__main__":
     unittest.main()

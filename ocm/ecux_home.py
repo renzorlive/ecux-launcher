@@ -8,7 +8,6 @@ import csv
 import datetime
 import glob
 import gzip
-import math
 import os
 import re
 import tkinter as tk
@@ -94,10 +93,17 @@ def car(cfg):
     svt = next((f for f in files if f[0] == "SVT actual"), None)
     if svt:
         try:
-            out["ecus"] = len(re.findall(r"<(?:\w+:)?ecu[ >]", open(svt[1], encoding="utf-8", errors="replace").read()))
+            out["ecus"] = ecu_count(svt[1])
         except OSError:
             pass
     return out
+
+
+def ecu_count(path):
+    try:
+        return len(re.findall(r"<(?:\w+:)?ecu[ >]", open(path, encoding="utf-8", errors="replace").read()))
+    except OSError:
+        return 0
 
 
 def when(ts):
@@ -120,65 +126,19 @@ def _mix(a, b, t):
     return "#%02x%02x%02x" % tuple(round(x + (y - x) * t) for x, y in zip(a, b))
 
 
-def _arch(cx, cy, r, a0, a1, n=18):
-    return [(cx + r * math.cos(math.radians(a0 + (a1 - a0) * i / n)),
-             cy - r * math.sin(math.radians(a0 + (a1 - a0) * i / n))) for i in range(n + 1)]
+CAR_WIDTHS = (300, 380, 460, 540)       # assets/ecux-car-<w>.png, made by assets/make_ecux_car.py
 
 
-def draw_car(cv, x0, ground, w, paint):
-    """A generic sedan in side view, nose left: light from the top left, a soft floor shadow, glass, wheels.
-    (x0, ground): front bottom; w: overall length in px."""
-    def P(pts):
-        return [v for x, y in pts for v in (x0 + x * w, ground - (0.30 - y) * w)]
-    light, dark = _mix(paint, "#ffffff", 0.28), _mix(paint, "#000000", 0.45)
-    # floor shadow: soft, wider than the car
-    for i in range(8):
-        t = 1 - i / 7                       # outer (faint) to inner (dark)
-        cv.create_oval(x0 + w * (0.04 - 0.05 * t), ground - w * (0.008 + 0.01 * t), x0 + w * (0.96 + 0.05 * t),
-                       ground + w * (0.008 + 0.01 * t), fill=_mix("#04060a", "#1b2d4d", 0.25 + 0.6 * t), outline="")
-    rw, fw = 0.80, 0.205                  # wheel centres (x), radius below
-    r = 0.074
-    body = [(0.015, 0.212), (0.0, 0.19), (0.004, 0.158), (0.03, 0.14), (0.12, 0.128), (0.275, 0.112),
-            (0.335, 0.08), (0.405, 0.047), (0.47, 0.036), (0.56, 0.035), (0.63, 0.045), (0.705, 0.08),
-            (0.745, 0.098), (0.85, 0.104), (0.95, 0.108), (0.985, 0.13), (0.995, 0.17), (0.99, 0.21)]
-    body += [(0.90, 0.214)] + _arch(rw, 0.226, r + 0.014, 0, 180) + [(0.70, 0.216), (0.30, 0.216)] \
-        + _arch(fw, 0.226, r + 0.014, 0, 180) + [(0.11, 0.214)]
-    cv.create_polygon(P(body), fill=paint, outline="", smooth=True, splinesteps=12)
-    # lower body in shade, shoulder catching the light
-    cv.create_polygon(P([(0.02, 0.188), (0.12, 0.192), (0.30, 0.196), (0.70, 0.196), (0.90, 0.194), (0.99, 0.19),
-                         (0.99, 0.21), (0.90, 0.214), (0.70, 0.216), (0.30, 0.216), (0.11, 0.214), (0.015, 0.212)]),
-                      fill=dark, outline="", smooth=True)
-    cv.create_line(P([(0.03, 0.142), (0.15, 0.131), (0.30, 0.121), (0.50, 0.117), (0.72, 0.112), (0.88, 0.112),
-                      (0.975, 0.124)]), fill=light, width=max(1, w * 0.004), smooth=True)
-    # glass (greenhouse) with a reflection
-    glass = [(0.295, 0.110), (0.345, 0.078), (0.41, 0.051), (0.47, 0.042), (0.56, 0.041), (0.625, 0.05),
-             (0.69, 0.083), (0.715, 0.101), (0.50, 0.106)]
-    cv.create_polygon(P(glass), fill="#070b14", outline="#0d1322", width=max(2, w * 0.006), smooth=True)
-    cv.create_polygon(P([(0.33, 0.104), (0.37, 0.078), (0.41, 0.06), (0.43, 0.06), (0.39, 0.104)]),
-                      fill=_mix("#0a1220", "#9fb7dd", 0.22), outline="", smooth=True)
-    cv.create_line(P([(0.515, 0.043), (0.512, 0.106)]), fill=paint, width=max(2, w * 0.008))   # B-pillar
-    # door shut lines and handle
-    for xs in ((0.33, 0.115, 0.335, 0.205), (0.515, 0.11, 0.52, 0.21), (0.705, 0.106, 0.70, 0.205)):
-        cv.create_line(P([(xs[0], xs[1]), (xs[2], xs[3])]), fill=dark, width=1)
-    for hx in (0.44, 0.62):
-        cv.create_line(P([(hx, 0.128), (hx + 0.035, 0.128)]), fill=light, width=max(1, w * 0.004))
-    # lights
-    cv.create_polygon(P([(0.008, 0.155), (0.06, 0.142), (0.075, 0.147), (0.02, 0.163)]), fill="#d9f3ff",
-                      outline="", smooth=True)
-    cv.create_polygon(P([(0.955, 0.122), (0.992, 0.13), (0.994, 0.145), (0.96, 0.138)]), fill="#ff3b4e",
-                      outline="", smooth=True)
-    # wheels: tyre, rim, spokes, hub
-    for cx in (fw, rw):
-        X, Y = x0 + cx * w, ground - (0.30 - 0.226) * w
-        R = r * w
-        cv.create_oval(X - R, Y - R, X + R, Y + R, fill="#07090d", outline="")
-        rr = R * 0.66
-        cv.create_oval(X - rr, Y - rr, X + rr, Y + rr, fill="#8b95a7", outline="#c5ccd8")
-        for k in range(5):
-            a = math.radians(90 + k * 72)
-            cv.create_line(X, Y, X + rr * 0.92 * math.cos(a), Y - rr * 0.92 * math.sin(a), fill="#3a4252",
-                           width=max(2, R * 0.16))
-        cv.create_oval(X - rr * 0.2, Y - rr * 0.2, X + rr * 0.2, Y + rr * 0.2, fill="#c5ccd8", outline="")
+def car_image(app, room):
+    """The largest pre-rendered car that fits `room` px (PhotoImages are kept on the app)."""
+    cache = app.__dict__.setdefault("_ecux_car", {})
+    w = max([w for w in CAR_WIDTHS if w <= room] or [CAR_WIDTHS[0]])
+    if w not in cache:
+        try:
+            cache[w] = tk.PhotoImage(file=os.path.join(config.ROOT, "assets", f"ecux-car-{w}.png"))
+        except tk.TclError:
+            cache[w] = None
+    return cache[w]
 
 
 # ------------------------------------------------------------------ Home
@@ -197,13 +157,19 @@ def _styles(app):
         st.configure(name, background=C["bg"], foreground=fg, font=app.f["small"])
     st.configure("H.TLabel", background=C["bg"], foreground=C["text"], font=_fonts(app)["h"])
     st.configure("Row.TLabel", background=C["bg"], foreground=C["text"], font=app.f["body"])
-    st.configure("RowHover.TLabel", background=C["bg"], foreground=C["accent_hi"], font=app.f["body"])
+    st.configure("Row.TFrame", background=C["bg"])
+    st.configure("RowHover.TFrame", background=C["card"])
+    for base, fg, fnt in (("RowName", C["text"], app.f["body"]), ("RowMeta", C["muted"], app.f["small"]),
+                          ("RowGo", C["bg"], app.f["small"])):
+        st.configure(f"{base}.TLabel", background=C["bg"], foreground=fg, font=fnt)
+        st.configure(f"{base}Hover.TLabel", background=C["card"], font=fnt,
+                     foreground=C["accent_hi"] if base == "RowGo" else fg)
     st.configure("Value.TLabel", background=C["card"], foreground=C["text"], font=_fonts(app)["value"])
 
 
 class Hero:
     """The car band: drawn car on the right, its identity and the launch buttons on the left."""
-    H = 288
+    H = 300
 
     def __init__(self, app, parent):
         self.app, self.fonts = app, _fonts(app)
@@ -216,8 +182,15 @@ class Hero:
         app.btn_esys.pack(side="left")
         ttk.Button(row, text="Backup Editor", command=app.start_bc).pack(side="left", padx=10)
         app._build_launch_options(self.left)
-        self.info = {}
+        self.info, self.show_vin = {}, False
         self.cv.bind("<Configure>", lambda e: self.draw())
+        self.cv.tag_bind("vin", "<Button-1>", lambda e: self.toggle_vin())
+        self.cv.tag_bind("vin", "<Enter>", lambda e: self.cv.configure(cursor="hand2"))
+        self.cv.tag_bind("vin", "<Leave>", lambda e: self.cv.configure(cursor=""))
+
+    def toggle_vin(self):
+        self.show_vin = not self.show_vin
+        self.draw()
 
     def set_car(self, info):
         self.info = info
@@ -228,20 +201,14 @@ class Hero:
         if W < 50:
             return
         cv.delete("all")
-        # ground: flat on the left (text, buttons), a cool glow under the car on the right
+        # ground: flat on the left (text, buttons), a little cooler on the right where the car stands
         split = int(W * 0.42)
         for i in range(0, W - split, 2):
             t = i / max(W - split, 1)
-            cv.create_line(split + i, 0, split + i, H, fill=_mix(C["card"], "#16233d", min(1, t * 1.4) * 0.85), width=2)
-        base = _mix(C["card"], "#16233d", 0.85)
-        for i in range(16):
-            t = i / 15
-            cx, cy = split + (W - split) * 0.55, H * 0.8
-            rx, ry = (W - split) * (0.45 - 0.3 * t), H * (0.26 - 0.16 * t)
-            cv.create_oval(cx - rx, cy - ry, cx + rx, cy + ry, fill=_mix(base, "#1f3a66", t * 0.7), outline="")
-        cv.create_line(split, H * 0.86, W, H * 0.86, fill=_mix(C["card"], "#2b3b5c", 0.6))
-        cw = min((W - split) * 0.92, 560)
-        draw_car(cv, split + (W - split - cw) / 2 + 8, H * 0.86, cw, "#3d5a86")
+            cv.create_line(split + i, 0, split + i, H, fill=_mix(C["card"], "#15213a", min(1, t * 1.6) * 0.8), width=2)
+        img = car_image(self.app, W - split - 8)
+        if img:
+            cv.create_image(split + (W - split) / 2, H - 22, anchor="s", image=img)
         # identity
         f, i = self.fonts, self.info
         x = 28
@@ -249,14 +216,19 @@ class Hero:
         cv.create_text(x - 3, 38, anchor="nw", text=i.get("chassis") or "No car yet", fill=C["text"], font=f["hero"])
         line = i.get("model") or (f"Main series {i.get('series')}" if i.get("series") else "")
         cv.create_text(x, 104, anchor="nw", text=line, fill=C["text"], font=f["model"])
-        ident = [v for v in (i.get("engine"), i.get("market"), f"VIN …{i['vin7']}" if i.get("vin7") else "") if v]
+        ident = [v for v in (i.get("engine"), i.get("market")) if v]
         seen = [v for v in (f"FA read {when(i['fa_time'])}" if i.get("fa_time") else "",
                             f"{i['ecus']} ECUs" if i.get("ecus") else "") if v]
-        if not ident and not seen:
+        if not ident and not seen and not i.get("vin7"):
             ident = ["Read the FA in E-Sys: ECUX saves it and shows the car here"]
-        cv.create_text(x, 132, anchor="nw", fill=C["muted"], font=f["meta"], text="  ·  ".join(ident))
+        text = "  ·  ".join(ident)
+        cv.create_text(x, 132, anchor="nw", fill=C["muted"], font=f["meta"], text=text)
+        if i.get("vin7"):          # hidden by default: Home ends up in screenshots people post
+            vx = x + tkfont.Font(font=f["meta"]).measure(text + ("  ·  " if text else ""))
+            cv.create_text(vx, 132, anchor="nw", font=f["meta"], tags="vin", fill=C["accent_hi"],
+                           text=f"VIN …{i['vin7']}  (hide)" if self.show_vin else "Show VIN")
         cv.create_text(x, 151, anchor="nw", fill=C["muted"], font=f["meta"], text="  ·  ".join(seen))
-        cv.create_window(x - 2, 182, anchor="nw", window=self.left)
+        cv.create_window(x - 2, 184, anchor="nw", window=self.left)
 
 
 def build(app, page):
@@ -270,11 +242,21 @@ def build(app, page):
     surface.outer.pack(fill="x")
     hero = Hero(app, surface)
     tk.Frame(surface, bg=C["border"], height=1).pack(fill="x")
-    steps = ttk.Frame(surface, style="Card.TFrame", padding=(28, 14, 28, 16))
-    steps.pack(fill="x")
-    app.stat, dots = {}, {}
+    ready = ttk.Frame(surface, style="Card.TFrame", padding=(28, 13, 28, 14))     # when everything is fine: one line
+    rdot = tk.Canvas(ready, width=10, height=10, bg=C["card"], highlightthickness=0)
+    rdot.create_oval(1, 1, 9, 9, fill=C["ok"], outline="")
+    rdot.pack(side="left", padx=(0, 8))
+    ttk.Label(ready, text="Ready", style="CardBold.TLabel").pack(side="left")
+    rsum = ttk.Label(ready, style="CardMuted.TLabel")
+    rsum.pack(side="left", padx=(12, 0))
+    more_btn = ttk.Button(ready, text="Details", style="Ghost.TButton")
+    more_btn.pack(side="right")
+    steps = ttk.Frame(surface, style="Card.TFrame", padding=(28, 14, 28, 16))     # otherwise: each part
+    app.stat, dots, levels, titles = {}, {}, {}, {}
+    view = {"details": False}
     for col, (key, title) in enumerate((("esys", "E-Sys"), ("psdz", "psdzdata"), ("defs", "Labels in E-Sys"),
                                         ("db", "Backup Editor"))):
+        titles[key] = title
         steps.columnconfigure(col, weight=1, uniform="step")
         cell = ttk.Frame(steps, style="Card.TFrame")
         cell.grid(row=0, column=col, sticky="nsew", padx=(0, 16))
@@ -289,19 +271,46 @@ def build(app, page):
         dl = ttk.Label(cell, textvariable=d, style="CardMuted.TLabel")
         dl.pack(anchor="w")
         app.stat[key] = (v, d, dl)
+    hide = ttk.Button(steps, text="Hide details", style="Ghost.TButton")
+    hide.grid(row=0, column=4, sticky="ne")
+
+    def layout():
+        fine = len(levels) == 4 and all(lv == "ok" for lv in levels.values())
+        if fine and not view["details"]:
+            steps.pack_forget()
+            ready.pack(fill="x")
+            psdz = re.search(r"v?\d+(?:\.\d+){2,}", app.stat["psdz"][1].get()) or None
+            parts = [f"E-Sys {app.stat['esys'][0].get()}",
+                     f"psdzdata {psdz.group(0)}" if psdz else "psdzdata ready",
+                     f"{app.stat['defs'][0].get()} with labels", f"Backup Editor {app.stat['db'][0].get().lower()}"]
+            rsum.configure(text="   ·   ".join(parts))
+        else:
+            ready.pack_forget()
+            steps.pack(fill="x")
+            hide.grid() if fine else hide.grid_remove()
+
+    def details(on):
+        view["details"] = on
+        layout()
+    more_btn.configure(command=lambda: details(True))
+    hide.configure(command=lambda: details(False))
 
     plain = type(app)._set_stat
 
     def set_stat(key, value, detail, level="ok"):
         if re.match(r"^[A-Za-z]:\\", detail or "") and len(detail) > 26:      # a path: its last two parts
             detail = "…\\" + "\\".join(detail.rstrip("\\").split("\\")[-2:])
+        value = re.sub(r"^1 (\w+?)s$", r"1 \1", value or "")                 # "1 CAFDs" -> "1 CAFD"
         plain(app, key, value, detail, level)
         app.stat[key][2].configure(style="CardMuted.TLabel")      # the dot carries the state, the text stays calm
         dot = dots[key]
         dot.delete("all")
         dot.create_oval(1, 1, 9, 9, fill={"ok": C["ok"], "warn": C["warn"], "bad": C["bad"]}.get(level, C["faint"]),
                         outline="")
+        levels[key] = level
+        layout()
     app._set_stat = set_stat
+    layout()
 
     # from the car + updates ------------------------------------------------------------------------
     cols = ttk.Frame(page, padding=(4, 22, 4, 0))
@@ -313,39 +322,57 @@ def build(app, page):
     ttk.Label(recent, text="Read from the car", style="H.TLabel").pack(anchor="w")
     ttk.Label(recent, text="Saved automatically in FA\\FABak and SVT\\SVTBak", style="BgMuted.TLabel").pack(anchor="w")
     rows = ttk.Frame(recent)
-    rows.pack(fill="x", pady=(8, 0))
+    rows.pack(fill="x", pady=(6, 0))
 
     upd = ttk.Frame(cols)
     upd.grid(row=0, column=1, sticky="nsew")
     ttk.Label(upd, text="Updates", style="H.TLabel").pack(anchor="w")
+    ttk.Label(upd, text="Checked when ECUX starts", style="BgMuted.TLabel").pack(anchor="w")
     app.update_state, app.launcher_state, app.launcher_new = "check", "check", None
     app.update_label, app.launcher_label = tk.StringVar(), tk.StringVar()
-    r1 = ttk.Frame(upd)
-    r1.pack(fill="x", pady=(10, 0))
-    ttk.Label(r1, text="Names and definitions", style="Row.TLabel").pack(anchor="w")
-    ttk.Label(r1, textvariable=app.update_label, style="BgMuted.TLabel").pack(anchor="w")
-    app.btn_update = ttk.Button(r1, text="Check for updates", style="Bg.TButton", command=app.update_clicked)
-    app.btn_update.pack(anchor="w", pady=(6, 0))
-    app.show_versions(None)
-    r2 = ttk.Frame(upd)
-    r2.pack(fill="x", pady=(14, 0))
-    ttk.Label(r2, text="ECUX Launcher", style="Row.TLabel").pack(anchor="w")
-    ttk.Label(r2, textvariable=app.launcher_label, style="BgMuted.TLabel", wraplength=360,
-              justify="left").pack(anchor="w")
-    b2 = ttk.Frame(r2)
-    b2.pack(anchor="w", pady=(6, 0))
-    app.btn_launcher = ttk.Button(b2, text="Check for launcher update", style="Bg.TButton",
+    lines = ttk.Frame(upd)
+    lines.pack(fill="x", pady=(8, 0))
+    state_txt = {}
+    for row, (name, var) in enumerate((("Names and definitions", app.update_label),
+                                       ("ECUX Launcher", app.launcher_label))):
+        lines.columnconfigure(1, weight=1)
+        ttk.Label(lines, text=name, style="Row.TLabel").grid(row=row * 2, column=0, sticky="w")
+        st = ttk.Label(lines, style="BgMuted.TLabel")
+        st.grid(row=row * 2, column=1, sticky="e")
+        state_txt[name] = st
+        ttk.Label(lines, textvariable=var, style="BgMuted.TLabel", wraplength=360, justify="left"
+                  ).grid(row=row * 2 + 1, column=0, columnspan=2, sticky="w", pady=(0, 8))
+    acts = ttk.Frame(upd)
+    acts.pack(anchor="w", pady=(4, 0))
+    # one button checks both; "Update now" / "Update launcher" appear only when there is something to install
+    app.btn_update = ttk.Button(acts, text="Update now", style="BgAccent.TButton", command=app.update_clicked)
+    app.btn_launcher = ttk.Button(acts, text="Update launcher", style="BgAccent.TButton",
                                   command=app.launcher_clicked)
-    app.btn_launcher.pack(side="left")
-    app.btn_force = ttk.Button(b2, text="Force update", style="BgGhost.TButton", command=app.force_launcher_update)
-    if updater.is_git_clone():
-        app.btn_force.pack(side="left", padx=(6, 0))
-    if updater.is_preview():
-        app.btn_stable = ttk.Button(r2, text="Back to stable", style="BgGhost.TButton", command=app.back_to_stable)
-    else:
-        app.btn_stable = ttk.Button(r2, text="Try the preview", style="BgGhost.TButton", command=app.try_preview)
-    app.btn_stable.pack(anchor="w", pady=(4, 0))
-    app.set_launcher_state("check")
+    check = ttk.Button(acts, text="Check for updates", style="Bg.TButton",
+                       command=lambda: (app.check_updates(), app.after(300, app.check_launcher)))
+    check.pack(side="left")
+    word = {"check": ("", "BgMuted.TLabel"), "busy": ("Checking…", "BgMuted.TLabel"),
+            "current": ("Up to date", "BgOk.TLabel"), "available": ("Update available", "BgWarn.TLabel"),
+            "blocked": ("Off", "BgMuted.TLabel")}
+
+    def show(name, btn, state):
+        text, style = word.get(state, ("", "BgMuted.TLabel"))
+        state_txt[name].configure(text=text, style=style)
+        if state == "available":
+            btn.pack(side="left", padx=(0, 8), before=check)
+        else:
+            btn.pack_forget()
+    plain_u, plain_l = type(app).set_update_state, type(app).set_launcher_state
+
+    def set_update_state(state, available=None):
+        plain_u(app, state, available)
+        show("Names and definitions", app.btn_update, state)
+
+    def set_launcher_state(state, available=None, git=None):
+        plain_l(app, state, available, git)
+        show("ECUX Launcher", app.btn_launcher, app.launcher_state)
+    app.set_update_state, app.set_launcher_state = set_update_state, set_launcher_state
+    app.show_versions(None)
 
     # maintenance: folded away -----------------------------------------------------------------------
     tk.Frame(page, bg=C["border"], height=1).pack(fill="x", pady=(24, 0))
@@ -388,11 +415,28 @@ def build(app, page):
         app.btns.append(w)
     links = ttk.Frame(body)
     links.pack(fill="x", pady=(12, 0))
+    app.btn_force = ttk.Button(links, text="Force launcher update", style="BgGhost.TButton",
+                               command=app.force_launcher_update)
+    if updater.is_preview():
+        app.btn_stable = ttk.Button(links, text="Back to stable", style="BgGhost.TButton", command=app.back_to_stable)
+    else:
+        app.btn_stable = ttk.Button(links, text="Try the preview", style="BgGhost.TButton", command=app.try_preview)
+    app.set_launcher_state("check")
     for text, cmd in (("Workspace", lambda: app.open_dir(config.paths().workspace)),
                       ("Names", lambda: app.open_dir(config.NAMES)),
                       ("Logs", lambda: app.open_dir(config.paths().logs)),
                       ("Desktop shortcut", app.make_shortcut)):
         ttk.Button(links, text=text, style="BgGhost.TButton", command=cmd).pack(side="left", padx=(0, 6))
+    if updater.is_git_clone():
+        app.btn_force.pack(side="left", padx=(0, 6))
+    app.btn_stable.pack(side="left", padx=(0, 6))
+
+    def show_file(p):
+        try:
+            import subprocess
+            subprocess.Popen(["explorer", "/select,", os.path.normpath(p)])
+        except OSError:
+            app.open_dir(os.path.dirname(p))
 
     # car + recent backups, now and whenever the window comes back to the front ---------------------
     def refresh_car():
@@ -405,16 +449,29 @@ def build(app, page):
                 ttk.Label(rows, text="Nothing yet. Read the FA or SVT in E-Sys and it appears here.",
                           style="BgMuted.TLabel").pack(anchor="w")
             for kind, path, ts in files:
-                r = ttk.Frame(rows, cursor="hand2")
-                r.pack(fill="x", pady=1)
-                k = ttk.Label(r, text=kind, style="Row.TLabel", width=11, cursor="hand2")
+                r = ttk.Frame(rows, style="Row.TFrame", padding=(8, 4), cursor="hand2")
+                r.pack(fill="x")
+                k = ttk.Label(r, text="SVT" if kind == "SVT" else kind, style="RowName.TLabel", width=11)
                 k.pack(side="left")
-                t = ttk.Label(r, text=when(ts), style="BgMuted.TLabel", cursor="hand2")
+                n = ecu_count(path) if kind.startswith("SVT") else 0
+                extra = ttk.Label(r, text=f"{n} ECUs" if n else ("saved by E-Sys" if kind == "SVT" else ""),
+                                  style="RowMeta.TLabel", width=14)
+                extra.pack(side="left")
+                t = ttk.Label(r, text=when(ts), style="RowMeta.TLabel")
                 t.pack(side="left")
-                for w in (r, k, t):
-                    w.bind("<Button-1>", lambda e, p=path: app.open_dir(os.path.dirname(p)))
-                    w.bind("<Enter>", lambda e, k=k: k.configure(style="RowHover.TLabel"))
-                    w.bind("<Leave>", lambda e, k=k: k.configure(style="Row.TLabel"))
+                go = ttk.Label(r, text="Show in folder  ›", style="RowGo.TLabel")
+                go.pack(side="right")
+                parts = (r, k, extra, t, go)
+
+                def hover(on, parts=parts):
+                    parts[0].configure(style="RowHover.TFrame" if on else "Row.TFrame")
+                    for w, base in zip(parts[1:], ("RowName", "RowMeta", "RowMeta", "RowGo")):
+                        w.configure(style=f"{base}{'Hover' if on else ''}.TLabel")
+                for w in parts:
+                    w.configure(cursor="hand2")
+                    w.bind("<Button-1>", lambda e, p=path: show_file(p))
+                    w.bind("<Enter>", lambda e, h=hover: h(True))
+                    w.bind("<Leave>", lambda e, h=hover: h(False))
         except Exception as e:  # noqa: BLE001 - the Home must open whatever the backups look like
             app.write(f"Home: couldn't read the latest backups ({e})")
     app.refresh_car = refresh_car

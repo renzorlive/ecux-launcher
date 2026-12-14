@@ -11,7 +11,9 @@ How it works
   - "Check" downloads only that small file. "Update" downloads the branch as a zip, verifies every
     file against the manifest, backs up any of your local edits, and swaps in the three folders.
     Nothing outside names\, definitions\ and data\ is touched (code updates: download a release or
-    git pull). A git clone is updated with `git pull --ff-only` instead.
+    git pull). A git clone is updated with `git pull --ff-only` instead; when that can't run (local commits, another
+    branch), only names\, definitions\, data\ and definitions.json are taken from origin/main and the code and
+    history are left as they are.
   - Your workspace (DB, my_names.tsv, settings) is never touched; afterwards OpenLauncher re-applies
     names so E-Sys picks up the new definitions.
   - Updates only ever come from UPDATE_REPO below (github.com, HTTPS); it can't be changed in settings.
@@ -131,9 +133,10 @@ def update(cfg, out=print):
         out("This install is a git clone: git pull --ff-only")
         r = subprocess.run(["git", "-C", config.ROOT, "pull", "--ff-only"], capture_output=True, text=True)
         out((r.stdout + r.stderr).strip())
-        if r.returncode != 0:
-            raise UpdateError("git pull failed (local commits or changes?) - resolve it in git, then retry")
-        return installed().get("version")
+        if r.returncode == 0:
+            return installed().get("version")
+        out("git pull can't fast-forward (local commits or changes): taking only the definitions from git")
+        return git_definitions(out)
 
     repo, branch = source(cfg)
     out(f"Downloading definitions {new_v} from github.com/{repo} ({branch}) ...")
@@ -409,6 +412,30 @@ def git_update(force=False, out=print, target=None):
     _git("branch", f"--set-upstream-to=origin/{t}", t, check=False)     # so plain git pull follows it too
     out(f"Launcher moved to origin/{t} ({_git('rev-parse', '--short', 'HEAD')})")
     return True
+
+
+def git_definitions(out=print):
+    """Definitions update for a clone that can't fast-forward (local commits, another branch, local edits): only
+    names\\, definitions\\, data\\ and definitions.json are taken from origin/main, through git (so git checks the
+    content); the code, the branch and its history are left as they are. Your own edits to those files are backed
+    up first, as in a download update. Files then match origin/main, so a later pull or merge brings no conflicts
+    there. Returns the new version."""
+    _git_fetch(UPDATE_BRANCH)
+    src = f"origin/{UPDATE_BRANCH}"
+    changed = local_changes()
+    if changed:
+        bdir = backup_local_changes(changed, "definitions")
+        out(f"Your {len(changed)} edited/added file(s) were backed up to {bdir}")
+    paths = list(dm.FOLDERS) + [os.path.relpath(dm.MANIFEST, config.ROOT).replace(os.sep, "/")]
+    _git("restore", f"--source={src}", "--staged", "--worktree", "--", *paths)
+    man = installed()
+    files = man.get("files", {})
+    have = dm.scan()
+    bad = [rel for rel, h in files.items() if have.get(rel) != h]
+    if bad:
+        raise UpdateError(f"{len(bad)} file(s) don't match definitions.json after the update (first: {bad[0]})")
+    out(f"Definitions updated to {man.get('version')} from {src} ({len(files)} files); code and history unchanged")
+    return man.get("version")
 
 
 def git_switch(target, out=print):

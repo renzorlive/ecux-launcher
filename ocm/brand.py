@@ -12,7 +12,7 @@ so pulling OpenCAFDMap's updates into ECUX stays conflict-free."""
 
 APP_NAME = "ECUX Launcher"
 SHORT_NAME = "ECUX"
-LAUNCHER_REPO = "renzorlive/ECUX"
+LAUNCHER_REPO = "renzorlive/ecux-launcher"
 DEFS_REPO = "shamair28/OpenCAFDMap"
 DEFS_BRANCH = "main"
 UPSTREAM_NAME = "OpenCAFDMap"

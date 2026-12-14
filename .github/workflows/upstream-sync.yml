@@ -14,7 +14,7 @@ permissions:
 concurrency: upstream-sync
 jobs:
   sync:
-    if: github.repository == 'renzorlive/ECUX'
+    if: github.repository == 'renzorlive/ecux-launcher'
     runs-on: windows-latest
     defaults:
       run:

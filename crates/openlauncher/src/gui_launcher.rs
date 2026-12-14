@@ -346,6 +346,9 @@ struct LauncherApp {
     // Responsive 2-column equal-height tracking for Definitions + Updates cards
     defs_updates_height: f32,
     last_defs_updates_col_w: f32,
+
+    // Visual save feedback on the Settings page
+    settings_saved_at: Option<Instant>,
 }
 
 impl LauncherApp {
@@ -448,6 +451,7 @@ impl LauncherApp {
             updater_status: None,
             defs_updates_height: 195.0,
             last_defs_updates_col_w: 0.0,
+            settings_saved_at: None,
         };
         app.refresh_status();
         app
@@ -668,6 +672,7 @@ impl LauncherApp {
         self.refresh_status();
 
         if !quiet {
+            self.settings_saved_at = Some(Instant::now());
             self.write_log("Settings saved to config.json");
             let bad = config::ista_db_problem(&self.cfg.ista_db);
             if !bad.is_empty() {
@@ -2839,8 +2844,123 @@ impl LauncherApp {
 
     // ------------------------------------------------------------------ Settings page
 
+    fn settings_dirty(&self) -> bool {
+        let cur = SettingsForm::from_cfg(&self.cfg, &self.targets);
+        self.form.ui_language.trim() != cur.ui_language.trim()
+            || self.form.esys_dir.trim() != cur.esys_dir.trim()
+            || self.form.psdzdata_dir.trim() != cur.psdzdata_dir.trim()
+            || targets::series_code(&self.form.series) != targets::series_code(&cur.series)
+            || self.form.context.trim() != cur.context.trim()
+            || esys::ui_scale_value(&self.form.esys_ui_scale)
+                != esys::ui_scale_value(&cur.esys_ui_scale)
+            || esys::esys_language_value(&self.form.esys_language)
+                != esys::esys_language_value(&cur.esys_language)
+            || self.form.workspace.trim() != cur.workspace.trim()
+            || self.form.bimmercode_backups_dir.trim() != cur.bimmercode_backups_dir.trim()
+            || self.form.cheat_sheets_dir.trim() != cur.cheat_sheets_dir.trim()
+            || self.form.ista_db.trim() != cur.ista_db.trim()
+            || self.form.export_all_versions != cur.export_all_versions
+            || self.form.try_untested_esys != cur.try_untested_esys
+            || self.form.experimental_java17 != cur.experimental_java17
+    }
+
     fn ui_settings(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
         self.refresh_ista_cache();
+
+        // Floating sticky save bar pinned to the bottom of the Settings page so Save is always 1 click away
+        let bar_frame = Frame::new()
+            .fill(theme::CARD)
+            .stroke(Stroke::new(1.0_f32, theme::BORDER))
+            .inner_margin(Margin::symmetric(18, 10))
+            .corner_radius(CornerRadius::same(4));
+        let mut do_save = false;
+        egui::TopBottomPanel::bottom("settings_save_bar")
+            .frame(
+                Frame::new()
+                    .fill(theme::BG)
+                    .inner_margin(Margin {
+                        left: 0,
+                        right: 0,
+                        top: 10,
+                        bottom: 0,
+                    }),
+            )
+            .show_separator_line(false)
+            .show_inside(ui, |ui| {
+                bar_frame.show(ui, |ui| {
+                    ui.set_width(ui.available_width());
+                    let dirty = self.settings_dirty();
+                    ui.horizontal(|ui| {
+                        // Left: status indicator (green saved pill, amber unsaved badge, or muted hint)
+                        let recently_saved = self
+                            .settings_saved_at
+                            .is_some_and(|t| t.elapsed() < Duration::from_secs(4));
+                        if !recently_saved {
+                            self.settings_saved_at = None;
+                        }
+                        if recently_saved && !dirty {
+                            Frame::new()
+                                .fill(Color32::from_rgb(0x16, 0x2b, 0x22))
+                                .stroke(Stroke::new(1.0_f32, theme::OK))
+                                .inner_margin(Margin::symmetric(10, 5))
+                                .corner_radius(CornerRadius::same(4))
+                                .show(ui, |ui| {
+                                    ui.label(
+                                        RichText::new("✓  Settings saved to config.json")
+                                            .color(theme::OK)
+                                            .strong()
+                                            .size(12.5),
+                                    );
+                                });
+                            ctx.request_repaint_after(Duration::from_millis(250));
+                        } else if dirty {
+                            Frame::new()
+                                .fill(Color32::from_rgb(0x2b, 0x22, 0x12))
+                                .stroke(Stroke::new(1.0_f32, theme::WARN))
+                                .inner_margin(Margin::symmetric(10, 5))
+                                .corner_radius(CornerRadius::same(4))
+                                .show(ui, |ui| {
+                                    ui.label(
+                                        RichText::new("●  Unsaved changes")
+                                            .color(theme::WARN)
+                                            .strong()
+                                            .size(12.5),
+                                    );
+                                });
+                        } else {
+                            ui.label(
+                                RichText::new("Settings are saved to config.json")
+                                    .color(theme::FAINT)
+                                    .size(12.0),
+                            );
+                        }
+
+                        // Right: floating Save settings button
+                        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                            let save_lbl = self.t("Save settings");
+                            if ui
+                                .add(
+                                    theme::accent_button(&save_lbl)
+                                        .min_size(Vec2::new(148.0, 34.0)),
+                                )
+                                .clicked()
+                            {
+                                do_save = true;
+                            }
+                        });
+                    });
+                });
+            });
+
+        if do_save {
+            self.save_settings(false);
+            let raw_title = if self.version_tag.is_empty() {
+                "OpenLauncher - Open CAFD Map".to_string()
+            } else {
+                format!("OpenLauncher {} - Open CAFD Map", self.version_tag)
+            };
+            ctx.send_viewport_cmd(egui::ViewportCommand::Title(self.t(&raw_title)));
+        }
 
         egui::ScrollArea::vertical()
             .auto_shrink([false, false])
@@ -2849,7 +2969,7 @@ impl LauncherApp {
                 ui.add_space(14.0);
                 self.ui_settings_chassis_card(ui);
                 ui.add_space(14.0);
-                self.ui_settings_options_card(ui, ctx);
+                self.ui_settings_options_card(ui);
                 ui.add_space(14.0);
             });
     }
@@ -2929,7 +3049,7 @@ impl LauncherApp {
                     DirField::Psdz,
                 );
 
-                // 4. series (editable text + preset ComboBox)
+                // 4. series (main series selector)
                 {
                     let label = self.t("Main series");
                     let help = self.t(
@@ -2944,35 +3064,31 @@ impl LauncherApp {
                         &help,
                         theme::MUTED,
                         |ui, w| {
-                            ui.horizontal(|ui| {
-                                let edit_w = (w * 0.48).max(120.0);
-                                let combo_w = (w - edit_w - 8.0).max(120.0);
-                                ui.add_sized(
-                                    [edit_w, 26.0],
-                                    egui::TextEdit::singleline(&mut self.form.series),
-                                );
-                                let cur_code = targets::series_code(&self.form.series);
-                                let preset_text = if targets::MAIN_SERIES.contains(&cur_code.as_str())
-                                {
-                                    targets_ref.series_label(&cur_code)
-                                } else {
-                                    "Presets...".to_string()
-                                };
-                                egui::ComboBox::from_id_salt("set_series_presets")
-                                    .width(combo_w)
-                                    .selected_text(preset_text)
-                                    .show_ui(ui, |ui| {
-                                        for &code in targets::MAIN_SERIES {
-                                            let lbl = targets_ref.series_label(code);
-                                            if ui
-                                                .selectable_label(cur_code == code, &lbl)
-                                                .clicked()
-                                            {
-                                                self.form.series = lbl;
-                                            }
+                            let cur_code = targets::series_code(&self.form.series);
+                            let selected_text = if cur_code.is_empty() {
+                                targets_ref.series_label("G020")
+                            } else {
+                                targets_ref.series_label(&cur_code)
+                            };
+                            egui::ComboBox::from_id_salt("set_series_presets")
+                                .width(w)
+                                .selected_text(selected_text)
+                                .show_ui(ui, |ui| {
+                                    if !cur_code.is_empty()
+                                        && !targets::MAIN_SERIES.contains(&cur_code.as_str())
+                                    {
+                                        let custom_lbl = targets_ref.series_label(&cur_code);
+                                        if ui.selectable_label(true, &custom_lbl).clicked() {
+                                            self.form.series = custom_lbl;
                                         }
-                                    });
-                            });
+                                    }
+                                    for &code in targets::MAIN_SERIES {
+                                        let lbl = targets_ref.series_label(code);
+                                        if ui.selectable_label(cur_code == code, &lbl).clicked() {
+                                            self.form.series = lbl;
+                                        }
+                                    }
+                                });
                         },
                     );
                 }
@@ -3036,9 +3152,11 @@ impl LauncherApp {
                                             );
                                         }
                                     });
-                                ui.add_sized(
-                                    [custom_w, 26.0],
+                                ui.add(
                                     egui::TextEdit::singleline(&mut self.form.esys_ui_scale)
+                                        .desired_width(custom_w)
+                                        .margin(Margin::symmetric(8, 6))
+                                        .vertical_align(Align::Center)
                                         .hint_text("auto"),
                                 );
                             });
@@ -3255,10 +3373,16 @@ impl LauncherApp {
                 );
                 ui.add_space(8.0);
 
-                ui.horizontal_wrapped(|ui| {
-                    let filter_resp = ui.add_sized(
-                        [130.0, 26.0],
+                let inner_w = ui.available_width();
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = 8.0;
+                    let filter_w = 136.0_f32;
+                    let combo_w = 120.0_f32;
+                    let filter_resp = ui.add(
                         egui::TextEdit::singleline(&mut self.chassis_filter)
+                            .desired_width(filter_w)
+                            .margin(Margin::symmetric(8, 6))
+                            .vertical_align(Align::Center)
                             .hint_text("Search (e.g. F82)"),
                     );
                     let q = self.chassis_filter.trim().to_ascii_uppercase();
@@ -3274,7 +3398,7 @@ impl LauncherApp {
                         self.selected_chassis.clone()
                     };
                     egui::ComboBox::from_id_salt("chassis_lookup_combo")
-                        .width(120.0)
+                        .width(combo_w)
                         .selected_text(shown_sel)
                         .show_ui(ui, |ui| {
                             for ch in &self.chassis_list {
@@ -3285,7 +3409,6 @@ impl LauncherApp {
                             }
                         });
 
-                    ui.add_space(8.0);
                     let info = if self.chassis_list.is_empty() {
                         "No chassis list yet: Check for updates brings data\\fa".to_string()
                     } else if self.selected_chassis.is_empty() {
@@ -3298,12 +3421,25 @@ impl LauncherApp {
                     } else {
                         theme::TEXT
                     };
-                    ui.add(egui::Label::new(RichText::new(info).color(info_color).size(12.5)).wrap());
+                    let info_w = (inner_w - filter_w - combo_w - 40.0).max(120.0);
+                    ui.allocate_ui_with_layout(
+                        Vec2::new(info_w, 0.0),
+                        Layout::top_down(Align::Min),
+                        |ui| {
+                            ui.set_max_width(info_w);
+                            ui.add(
+                                egui::Label::new(
+                                    RichText::new(info).color(info_color).size(12.5),
+                                )
+                                .wrap(),
+                            );
+                        },
+                    );
                 });
             });
     }
 
-    fn ui_settings_options_card(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
+    fn ui_settings_options_card(&mut self, ui: &mut egui::Ui) {
         theme::card_frame()
             .inner_margin(Margin::symmetric(22, 16))
             .show(ui, |ui| {
@@ -3341,23 +3477,6 @@ impl LauncherApp {
                         )
                         .wrap(),
                     );
-                });
-
-                ui.add_space(12.0);
-                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    let save_lbl = self.t("Save settings");
-                    if ui
-                        .add(theme::accent_button(&save_lbl).min_size(Vec2::new(140.0, 34.0)))
-                        .clicked()
-                    {
-                        self.save_settings(false);
-                        let raw_title = if self.version_tag.is_empty() {
-                            "OpenLauncher - Open CAFD Map".to_string()
-                        } else {
-                            format!("OpenLauncher {} - Open CAFD Map", self.version_tag)
-                        };
-                        ctx.send_viewport_cmd(egui::ViewportCommand::Title(self.t(&raw_title)));
-                    }
                 });
             });
     }

@@ -250,7 +250,7 @@
   // copy of an FA (TFaList) through JAXB, so E-Sys's own document is only replaced on Apply
   var TFaList = cls("com.bmw.esys.domain.jaxb.fal.TFaList");
   // The JAXB API matching a model class: javax.xml.bind up to E-Sys 25.x, jakarta.xml.bind on 26.x, whose domain
-  // classes carry jakarta annotations (javax JAXB writes them empty: a CAF comes out as <data/>).
+  // classes carry jakarta annotations (javax JAXB reads and writes them empty: an FA file shows no FA).
   function jaxbFor(c) {
     var anns = c.getAnnotations();
     for (var i = 0; i < anns.length; i++) {

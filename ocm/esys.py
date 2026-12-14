@@ -235,7 +235,7 @@ def builtin_spec(esys_dir):
             f"-DmaxHttpThroughput={props.get('HttpUpdate.MaxHttpThroughput', '10000000')}",
             "-Dsun.java2d.uiScale.enabled=true", f"-Dsun.java2d.uiScale={props.get('UI.Scale', 'auto')}"]
     if java_major(esys_dir) >= 9:              # E-Sys itself needs this on Java 9+ (26.10's -D options can't express it)
-        opts += ["--add-opens", "java.base/java.lang=ALL-UNNAMED"]
+        opts.append("--add-opens=java.base/java.lang=ALL-UNNAMED")   # one token: run_script keeps it whole
     return {"source": "built-in (E-Sys 25.10 layout)", "classpath": builtin_classpath(esys_dir),
             "cwd": os.path.join(esys_dir, "lib", "environment"), "vm_options": opts, "main": MAIN_CLASS, "dropped": []}
 

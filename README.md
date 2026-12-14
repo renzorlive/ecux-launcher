@@ -241,6 +241,10 @@ E-Sys started by OpenLauncher has an **OpenLauncher** section at the bottom of i
 - With a wrong target, E-Sys can't reach some modules (for example `HU_MGU_63_ETHERNET ... doesn't map to an item [1694]` when a G20 is connected as `F001`).
 - Off in OpenLauncher's launch options: **Target auto-detect**.
 
+**Modern look.** E-Sys 25 and 26 already draw their window with FlatLaf; ECUX switches it to FlatLaf's newer light / dark theme (E-Sys's own dark mode setting is kept), with rounded buttons and panel frames, thin scroll bars and roomier trees and tables. Nothing is installed or written; off in the launch options: **Modern look**.
+
+**Performance boost.** E-Sys's own launcher gives it 1 GB of memory. With this option E-Sys gets a quarter of the PC's memory, up to 4 GB (never less than its own), and Java's string deduplication: room for big SVT / TAL calculations without slowing down. It doesn't change how fast E-Sys starts: about 26 s of E-Sys 26's start-up is its own work (the KIS knowledge bases and PSdZ in psdzdata), ECUX adds about 1.5 s. Off in the launch options: **Performance boost**.
+
 ## BimmerCode Backup Editor
 OpenLauncher → **BimmerCode Backup Editor**. Pick a backup, find a parameter by name, stage values, and **Write new backup**. Your original backups are never modified. Every new backup is a byte copy with only the edited coding bytes changed, verified after writing. Read [docs/BC_EDITOR.md](docs/BC_EDITOR.md) before restoring one.
 

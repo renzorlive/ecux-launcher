@@ -996,7 +996,7 @@
   // Launch options (OpenLauncher > Launch options): -Docm.feature.<name>=0 switches a feature off. Default: on.
   function feature(name) { return String(System.getProperty("ocm.feature." + name, "1")) !== "0"; }
   var LABELS = feature("labels");
-  var off = ["labels", "tools", "backup", "connect"].filter(function (n) { return !feature(n); });
+  var off = ["labels", "tools", "backup", "connect", "theme"].filter(function (n) { return !feature(n); });
   if (off.length) log("Launch options: off for this session: " + off.join(", "));
 
   // OpenLauncher section in E-Sys's navigation bar (esys/tools.js). Optional: any problem only disables the tools.

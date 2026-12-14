@@ -297,13 +297,15 @@ LAUNCH_OPTIONS = [  # key, label, help
     ("launch_labels", "Name Injection", "Names and value labels in the CAF / FDL trees and the vehicle profile"),
     ("launch_on_demand", "Build labels on demand", "New CAFD versions are labelled in the background"),
     ("launch_tools", "Additional Utilities", "Compare NCD, Cheat Sheet, FA Helper and DTC in E-Sys's navigation bar"),
+    ("launch_performance", "Performance boost", "More memory for E-Sys when the PC has it (up to 4 GB instead of 1 GB) and less memory spent on duplicate strings"),
+    ("launch_theme", "Modern look", "E-Sys in ECUX's theme: FlatLaf's newest light / dark look (E-Sys's own dark mode is kept), rounded controls, roomier trees"),
     ("launch_connect", "Target auto-detect", "Selects the target that matches the car's VIN in E-Sys's Connection dialog"),
     ("launch_backup", "FA / SVT auto-backup", "Copies every FA / SVT read from the car (and every calculated SVT target) to FA\\FABak and SVT\\SVTBak, named after the VIN"),
 ]
 OPTION_LABELS = {k: label for k, label, _ in LAUNCH_OPTIONS}
 OPTION_LABELS["launch_clean"] = "Clean boot"
 FEATURES = (("labels", "launch_labels"), ("tools", "launch_tools"), ("backup", "launch_backup"),
-            ("connect", "launch_connect"))  # -Docm.feature.*
+            ("connect", "launch_connect"), ("theme", "launch_theme"))  # -Docm.feature.*
 
 
 def option(cfg, key):
@@ -376,9 +378,59 @@ def esys_language_value(text):
     return ""
 
 
-def vm_options(cfg, spec):
-    """E-Sys's VM options (from its E-Sys.bat), with OpenLauncher's UI-scale override when one is set."""
+def ram_mb():
+    """Physical memory in MB (0 if unknown)."""
+    if os.name != "nt":
+        return 0
+    import ctypes
+
+    class MemStatus(ctypes.Structure):
+        _fields_ = [("dwLength", ctypes.c_ulong), ("dwMemoryLoad", ctypes.c_ulong), ("ullTotalPhys", ctypes.c_ulonglong),
+                    ("ullAvailPhys", ctypes.c_ulonglong), ("ullTotalPageFile", ctypes.c_ulonglong),
+                    ("ullAvailPageFile", ctypes.c_ulonglong), ("ullTotalVirtual", ctypes.c_ulonglong),
+                    ("ullAvailVirtual", ctypes.c_ulonglong), ("ullAvailExtendedVirtual", ctypes.c_ulonglong)]
+    m = MemStatus()
+    m.dwLength = ctypes.sizeof(m)
+    try:
+        return m.ullTotalPhys // (1024 * 1024) if ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(m)) else 0
+    except (AttributeError, OSError):
+        return 0
+
+
+HEAP_CAP_MB = 4096          # E-Sys's own is 1024 MB: enough for most, tight for big SVT / TAL calculations
+
+
+def _mb(opt):
+    """'-Xmx1024m' -> 1024, '-Xmx2g' -> 2048, None if not a size."""
+    m = re.fullmatch(r"-Xmx(\d+)([kKmMgG]?)", opt)
+    if not m:
+        return None
+    n, u = int(m.group(1)), m.group(2).lower()
+    return n // 1024 if u == "k" else n * 1024 if u == "g" else n if u == "m" else n // (1024 * 1024)
+
+
+def performance_options(cfg, esys_dir, opts, ram=None):
+    """Launch options > Performance boost: a bigger heap when the PC has the memory (a quarter of it, up to 4 GB,
+    never less than E-Sys's own) and G1 string deduplication (E-Sys keeps many equal strings: ECU names, CAFD
+    ids, FA codes). No class-data cache: recording one made the first start 3.5x slower on E-Sys 26."""
+    opts = list(opts)
+    ram = ram_mb() if ram is None else ram
+    own = [o for o in opts if _mb(o) is not None]
+    cur = _mb(own[-1]) if own else 0
+    want = min(HEAP_CAP_MB, ram // 4) if ram else 0
+    if want > cur:
+        opts = [o for o in opts if _mb(o) is None] + [f"-Xmx{want}m"]
+    if "-XX:+UseG1GC" in opts and "-XX:+UseStringDeduplication" not in opts:
+        opts.append("-XX:+UseStringDeduplication")
+    return opts
+
+
+def vm_options(cfg, spec, esys_dir=None):
+    """E-Sys's VM options (from its E-Sys.bat), with OpenLauncher's UI-scale override when one is set and the
+    performance options when they're on."""
     opts = list(spec["vm_options"])
+    if esys_dir and option(cfg, "launch_performance"):
+        opts = performance_options(cfg, esys_dir, opts)
     scale = ui_scale_value(cfg.get("esys_ui_scale"))
     if scale:
         opts = [o for o in opts if not o.startswith("-Dsun.java2d.uiScale=")] + [f"-Dsun.java2d.uiScale={scale}"]
@@ -418,7 +470,7 @@ def launch_command(cfg, spec=None):
     ] + nashorn_options(d)
     if option(cfg, "launch_labels") and option(cfg, "launch_on_demand"):   # CAFDs without a definition get one on demand
         props.append(f"-Docm.runtime={os.path.join(p.workspace, 'runtime_cafd', cfg['series'])}")
-    return [javaw] + vm_options(cfg, spec) + props + [
+    return [javaw] + vm_options(cfg, spec, d) + props + [
         "-cp", ";".join(nashorn_shim(d) + spec["classpath"]), f"-splash:{splash_image()}",
         shell_main(d), os.path.join(config.ESYS_SCRIPTS, "bootstrap.js")]
 

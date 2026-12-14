@@ -22,6 +22,19 @@
     } catch (e2) {}
   }
 
+  // ECUX modern look (esys/theme.js): before E-Sys installs its own, so the swap happens as E-Sys starts.
+  if (String(System.getProperty("ocm.feature.theme", "1")) !== "0") {
+    try {
+      load(new java.io.File(new java.io.File(String(System.getProperty("ocm.agent"))).getParentFile(), "theme.js").getPath());
+    } catch (eTheme) {
+      try {
+        var wt = new java.io.FileWriter(String(System.getProperty("ocm.log")), true);
+        wt.write("[bootstrap] modern look not loaded, E-Sys keeps its own: " + eTheme + "\r\n");
+        wt.close();
+      } catch (e2) {}
+    }
+  }
+
   function note(msg) {
     try {
       var w = new java.io.FileWriter(String(System.getProperty("ocm.log")), true);

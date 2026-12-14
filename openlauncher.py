@@ -21,6 +21,7 @@ from esys_targets import CHASSIS_TARGET, SERIES_CHASSIS, explain  # noqa: E402
 import pipeline  # noqa: E402
 import updater  # noqa: E402
 import appicon  # noqa: E402
+import brand as product  # noqa: E402
 import ui_theme as ui  # noqa: E402
 
 FIELDS = [  # key, label, kind, help
@@ -70,7 +71,7 @@ pythonw = esys.pythonw
 class OpenLauncher(tk.Tk):
     def __init__(self):
         super().__init__()
-        self.title(f"OpenLauncher {VERSION} - Open CAFD Map".replace("  ", " "))
+        self.title(f"{product.APP_NAME} {VERSION}".strip())
         appicon.apply(self)
         # 1120x780 where it fits; on a smaller screen, as big as the screen allows (the pages scroll)
         sw, sh = self.winfo_screenwidth(), self.winfo_screenheight()
@@ -107,7 +108,7 @@ class OpenLauncher(tk.Tk):
             pass
         bt = ttk.Frame(brand, style="Side.TFrame")
         bt.pack(side="left")
-        ttk.Label(bt, text="OpenLauncher", style="Side.TLabel").pack(anchor="w")
+        ttk.Label(bt, text=product.APP_NAME, style="Side.TLabel").pack(anchor="w")
         ttk.Label(bt, text=(VERSION or "source checkout"), style="SideMuted.TLabel").pack(anchor="w")
         self.nav = {}
         for key, (text, _, _) in PAGES.items():
@@ -116,8 +117,8 @@ class OpenLauncher(tk.Tk):
             self.nav[key] = b
         foot = ttk.Frame(side, style="Side.TFrame", padding=(18, 14))
         foot.pack(side="bottom", fill="x")
-        ttk.Label(foot, text="OpenLauncher", style="SideBold.TLabel").pack(anchor="w")
-        ttk.Label(foot, text="Part of the Open CAFD Map project", style="SideMuted.TLabel").pack(anchor="w")
+        ttk.Label(foot, text=product.APP_NAME, style="SideBold.TLabel").pack(anchor="w")
+        ttk.Label(foot, text=f"Based on {product.UPSTREAM_NAME} (MIT)", style="SideMuted.TLabel").pack(anchor="w")
         self._side_icons = []
 
         def side_link(icon, text, url, pady):
@@ -139,9 +140,10 @@ class OpenLauncher(tk.Tk):
                 w.bind("<Leave>", lambda e: lt.configure(style="SideLink.TLabel"))
 
         side_link("github-16.png", updater.UPDATE_REPO, f"https://github.com/{updater.UPDATE_REPO}", (6, 4))
-        side_link("kofi-16.png", "Top up my gas tank on Ko-fi?", "https://ko-fi.com/shamair", (0, 10))
-        ttk.Label(foot, text="OpenLauncher is free. If you paid for it, ask for a refund and download the verified "
-                             "release from GitHub.", style="SideNote.TLabel", wraplength=196,
+        side_link("github-16.png", f"{product.UPSTREAM_NAME} (names, definitions)", product.UPSTREAM_URL, (0, 4))
+        side_link("kofi-16.png", f"Support {product.UPSTREAM_NAME} on Ko-fi", "https://ko-fi.com/shamair", (0, 10))
+        ttk.Label(foot, text=f"{product.APP_NAME} is free. If you paid for it, ask for a refund and download the "
+                             "verified release from GitHub.", style="SideNote.TLabel", wraplength=196,
                   justify="left").pack(anchor="w")
         tk.Frame(self, bg=C["border"], width=1).pack(side="left", fill="y")
 

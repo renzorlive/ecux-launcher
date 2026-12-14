@@ -1,3 +1,16 @@
+# ECUX Launcher
+
+**ECUX Launcher** starts BMW E-Sys with readable coding names and adds the tools E-Sys lacks: E-Sys 26 (Java 17) support, target auto-detect from the VIN, FA / SVT (IST and SOLL) backups named after the car, NCD compare, cheat sheets, FA Helper and DTC read / clear.
+
+ECUX is based on [**OpenCAFDMap**](https://github.com/shamair28/OpenCAFDMap) by the Open CAFD Map contributors (MIT licence) and follows it closely:
+- **Names and definitions** come straight from OpenCAFDMap: every name the community adds there reaches ECUX through **Check for updates**. Contribute names there ([CONTRIBUTING.md](CONTRIBUTING.md)).
+- **OpenCAFDMap's code changes** are merged into ECUX every day (`.github/workflows/upstream-sync.yml`), tested in a pull request first.
+- **ECUX's general fixes** are offered back to OpenCAFDMap as pull requests.
+
+The rest of this README is OpenCAFDMap's documentation, which applies to ECUX too; where it says *OpenLauncher*, ECUX Launcher works the same way.
+
+---
+
 # Open CAFD Map + OpenLauncher
 
 **OpenLauncher** is a free, open-source launcher for BMW E-Sys that brings readable coding names back to F- and G-chassis CAFDs, using your own psdzdata and a community-maintained list of names. **Open CAFD Map** is the name data behind it.

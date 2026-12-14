@@ -100,7 +100,15 @@ if (fafpOut) {
   }
   if (best) {
     fafpOut.getParentFile().mkdirs();
-    tf.transform(new javax.xml.transform.dom.DOMSource(best), new javax.xml.transform.stream.StreamResult(fafpOut));
+    // Write through a stream: StreamResult(File) hands Xalan a file: URI, which it opens without decoding %20, so an
+    // install path with a space failed here on every launch (no fafp: no option codes in labels, and the next launch
+    // spent ~20 s decrypting the mappings again).
+    var fafpStream = new java.io.FileOutputStream(fafpOut);
+    try {
+      tf.transform(new javax.xml.transform.dom.DOMSource(best), new javax.xml.transform.stream.StreamResult(fafpStream));
+    } finally {
+      fafpStream.close();
+    }
     java.lang.System.err.println("PROGRESS fafp for " + series + " (" + bestVer + ") -> " + fafpOut);
   } else {
     java.lang.System.err.println("NOTE no fafp found for " + series + " (option-code labels will be missing)");

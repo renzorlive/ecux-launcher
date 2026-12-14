@@ -23,10 +23,8 @@ import os
 import sqlite3
 import sys
 
-sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-import config  # noqa: E402
-
-OUT = os.path.join(config.DATA, "fa")
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+OUT = os.path.join(ROOT, "data", "fa")
 NC_TYPEKEY, NC_SERIES, NC_MODEL, NC_BODY, NC_MARKET, NC_DRIVE, NC_ENGINE, NC_GROUP = (
     40135042, 40128130, 40122114, 40133634, 40129538, 40124162, 40132226, 99999999951)
 

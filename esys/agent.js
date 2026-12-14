@@ -97,8 +97,17 @@
   // it (before any renaming) and labelled in the background by the same code as "Build definitions". When the
   // file appears in DEF_DIR the next tick relabels the tree. Nothing is sent anywhere; files stay in the workspace.
   var RUNTIME_DIR = System.getProperty("ocm.runtime") ? String(System.getProperty("ocm.runtime")) : null;
+  var EXE = System.getProperty("ocm.exe") ? String(System.getProperty("ocm.exe")) : null;
   var PYTHON = System.getProperty("ocm.python") ? String(System.getProperty("ocm.python")) : null;
   var TOOLS = System.getProperty("ocm.tools") ? String(System.getProperty("ocm.tools")) : null;
+  var ROOT_DIR = System.getProperty("ocm.root")
+    ? String(System.getProperty("ocm.root"))
+    : (TOOLS ? new File(TOOLS).getParentFile().getPath() : SCRIPT_FILE.getParentFile().getParentFile().getPath());
+  function runtimeCmd(args) {
+    if (EXE) return [EXE, "runtime-defs"].concat(args);
+    if (PYTHON && TOOLS) return [PYTHON, "-u", new File(TOOLS, "runtime_defs.py").getPath()].concat(args);
+    return null;
+  }
   var CAF_NS = "http://bmw.com/2005/psdz.data.caf";
   var runtimeState = System.getProperties().get("ocm.runtimeState");
   if (!runtimeState) { runtimeState = new java.util.concurrent.ConcurrentHashMap(); System.getProperties().put("ocm.runtimeState", runtimeState); }
@@ -106,7 +115,7 @@
   var seenCafs = System.getProperties().get("ocm.seenCafs");
   if (!seenCafs) { seenCafs = java.util.Collections.synchronizedMap(new java.util.WeakHashMap()); System.getProperties().put("ocm.seenCafs", seenCafs); }
   var runtimeExec = System.getProperties().get("ocm.runtimeExec");
-  if (!runtimeExec && RUNTIME_DIR && PYTHON && TOOLS) {
+  if (!runtimeExec && RUNTIME_DIR && (EXE || (PYTHON && TOOLS))) {
     runtimeExec = java.util.concurrent.Executors.newSingleThreadExecutor(new java.util.concurrent.ThreadFactory({
       newThread: function (r) { var t = new java.lang.Thread(r, "OpenCAFDMap-Definitions"); t.setDaemon(true); return t; }
     }));
@@ -156,7 +165,7 @@
   }
 
   function requestDefinition(caf, tag, cafFile) {
-    if (!runtimeExec || runtimeState.containsKey(tag)) return;
+    if (!runtimeExec || !(EXE || (PYTHON && TOOLS)) || runtimeState.containsKey(tag)) return;
     if (!cafFile.exists()) {
       if (seenCafs.containsKey(caf)) return;
       try { saveCafXml(caf, cafFile); } catch (eSave) { runtimeState.put(tag, "failed"); log("Could not save " + tag + " for labelling: " + eSave); return; }
@@ -166,8 +175,9 @@
     runtimeExec.submit(new java.lang.Runnable({ run: function () {
       var t0 = System.currentTimeMillis();
       try {
-        var pb = new java.lang.ProcessBuilder(Java.to([PYTHON, "-u", new File(TOOLS, "runtime_defs.py").getPath(),
-                                                       cafFile.getAbsolutePath()], "java.lang.String[]"));
+        var cmd = runtimeCmd([cafFile.getAbsolutePath()]);
+        if (!cmd) { runtimeState.put(tag, "failed"); return; }
+        var pb = new java.lang.ProcessBuilder(Java.to(cmd, "java.lang.String[]"));
         pb.redirectErrorStream(true);
         pb.redirectOutput(java.lang.ProcessBuilder.Redirect.appendTo(new File(LOG_FILE.getParentFile(), "runtime_defs.log")));
         pb.environment().put("PYTHONIOENCODING", "utf-8");
@@ -782,16 +792,16 @@
   // the E-Sys that's running. The next tick relabels the FP view when the file appears.
   function requestFpDefinition(mainSeries) {
     var tag = "FP_" + mainSeries;
-    if (!runtimeExec || !PYTHON || !TOOLS || runtimeState.containsKey(tag)) return;
+    if (!runtimeExec || !(EXE || (PYTHON && TOOLS)) || runtimeState.containsKey(tag)) return;
     runtimeState.put(tag, "pending");
     log("Building the vehicle profile labels for main series " + mainSeries + " in the background");
     runtimeExec.submit(new java.lang.Runnable({ run: function () {
       var t0 = System.currentTimeMillis();
       try {
         var esysDir = new File(String(System.getProperty("java.home"))).getParentFile().getPath();   // <E-Sys>\jre -> <E-Sys>
-        var pb = new java.lang.ProcessBuilder(Java.to([PYTHON, "-u", new File(TOOLS, "runtime_defs.py").getPath(),
-                                                       "--prepare", "--series", mainSeries, "--esys-dir", esysDir],
-                                                      "java.lang.String[]"));
+        var cmd = runtimeCmd(["--prepare", "--series", mainSeries, "--esys-dir", esysDir]);
+        if (!cmd) { runtimeState.put(tag, "failed"); return; }
+        var pb = new java.lang.ProcessBuilder(Java.to(cmd, "java.lang.String[]"));
         pb.redirectErrorStream(true);
         pb.redirectOutput(java.lang.ProcessBuilder.Redirect.appendTo(new File(LOG_FILE.getParentFile(), "runtime_defs.log")));
         pb.environment().put("PYTHONIOENCODING", "utf-8");
@@ -1008,6 +1018,7 @@
     if (toolsFile.exists() && feature("tools")) {
       tools = load(toolsFile.getPath())({
         log: log, defDir: DEF_DIR, runtimeDir: RUNTIME_DIR, python: PYTHON, tools: TOOLS,
+        exe: EXE, rootDir: ROOT_DIR, runtimeCmd: runtimeCmd,
         logDir: LOG_FILE.getParentFile(), loadXmlDef: loadXmlDef,
         findDef: function (cid, ver) { var v = String(ver).split("_"); return findXmlDefFile(cid, v[0], v[1], v[2]); }
       });

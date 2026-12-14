@@ -11,11 +11,17 @@ System.setProperty("ocm.agent", new File(here, "agent.js").getAbsolutePath());
 System.setProperty("ocm.contrib", new File(here.getParentFile(), "definitions").getAbsolutePath());
 System.setProperty("ocm.log", arguments.length > 2 ? String(arguments[2]) : File.createTempFile("ocm", ".log").getAbsolutePath());
 System.getProperties().put("ocm.daemonStarted", "true"); // no GUI polling thread in a headless test
-// optional on-demand definitions: [runtime dir] [python exe]
+// optional on-demand definitions: [runtime dir] [python exe or OpenLauncher.exe]
 if (arguments.length > 4) {
   System.setProperty("ocm.runtime", String(arguments[3]));
-  System.setProperty("ocm.python", String(arguments[4]));
-  System.setProperty("ocm.tools", new File(here.getParentFile(), "ocm").getAbsolutePath());
+  var runner = String(arguments[4]);
+  if (/openlauncher(\.exe)?$/i.test(runner)) {
+    System.setProperty("ocm.exe", runner);
+    System.setProperty("ocm.root", here.getParentFile().getAbsolutePath());
+  } else {
+    System.setProperty("ocm.python", runner);
+    System.setProperty("ocm.tools", new File(here.getParentFile(), "ocm").getAbsolutePath());
+  }
 }
 load(new File(here, "agent.js").getAbsolutePath());
 var apply = System.getProperties().get("ocm.applyCaf");

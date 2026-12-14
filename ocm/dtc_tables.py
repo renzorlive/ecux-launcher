@@ -30,10 +30,8 @@ import sqlite3
 import sys
 import urllib.parse
 
-sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-import config  # noqa: E402
-
-OUT = os.path.join(config.DATA, "dtc")
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+OUT = os.path.join(ROOT, "data", "dtc")
 MAX_TEXTS = 3
 
 

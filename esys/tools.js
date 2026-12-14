@@ -175,11 +175,12 @@
     return hex(buf.slice(st, en + 1));
   }
 
-  // Definition for a CAFD version: the workspace's file, else build it (decrypt with E-Sys's PsdZ + runtime_defs.py).
+  // Definition for a CAFD version: the workspace's file, else build it (decrypt with E-Sys's PsdZ + runtime-defs).
   function definition(cid, ver, status) {
     var tag = "CAFD_" + cid + "_" + ver;
     var f = new File(DEF_DIR, tag + ".xml");
-    if (!f.exists() && api.runtimeDir && api.python && api.tools) {
+    var hasBuilder = (api.runtimeCmd && api.runtimeCmd([]) !== null) || (api.python && api.tools);
+    if (!f.exists() && api.runtimeDir && hasBuilder) {
       status("Building the definition for " + tag + " ...");
       try {
         var gz = new File(api.runtimeDir, "cafd_" + cid + "_" + ver + ".xml.gz");
@@ -195,8 +196,11 @@
               new javax.xml.transform.dom.DOMSource(doc), new javax.xml.transform.stream.StreamResult(os));
           } finally { os.close(); }
         }
-        var pb = new java.lang.ProcessBuilder(Java.to([api.python, "-u", new File(api.tools, "runtime_defs.py").getPath(),
-                                                       gz.getAbsolutePath()], "java.lang.String[]"));
+        var cmd = api.runtimeCmd ? api.runtimeCmd([gz.getAbsolutePath()]) : null;
+        if (!cmd && api.python && api.tools) {
+          cmd = [api.python, "-u", new File(api.tools, "runtime_defs.py").getPath(), gz.getAbsolutePath()];
+        }
+        var pb = new java.lang.ProcessBuilder(Java.to(cmd, "java.lang.String[]"));
         pb.redirectErrorStream(true);
         pb.redirectOutput(java.lang.ProcessBuilder.Redirect.appendTo(new File(api.logDir, "runtime_defs.log")));
         pb.environment().put("PYTHONIOENCODING", "utf-8");
@@ -504,7 +508,7 @@
   // FA / VO Helper (esys/fahelper.js): vehicle order editor checked against data\fa\ and E-Sys's PsdZ.
   var faHelper = null;
   try {
-    var dataDir = api.tools ? new File(new File(api.tools).getParentFile(), "data") : null;
+    var dataDir = api.rootDir ? new File(api.rootDir, "data") : (api.tools ? new File(new File(api.tools).getParentFile(), "data") : null);
     if (dataDir && new File(dataDir, "fa").isDirectory()) {
       faHelper = load(new File(new File(String(System.getProperty("ocm.agent"))).getParentFile(), "fahelper.js").getPath())({
         tr: tr, log: log, cls: cls, dataDir: dataDir,
@@ -524,7 +528,7 @@
   // DTC (esys/dtc.js): read the car's faults and clear them after coding, texts from data\dtc\.
   var dtc = null;
   try {
-    var dtcData = api.tools ? new File(new File(api.tools).getParentFile(), "data") : null;
+    var dtcData = api.rootDir ? new File(api.rootDir, "data") : (api.tools ? new File(new File(api.tools).getParentFile(), "data") : null);
     if (dtcData && new File(dtcData, "dtc").isDirectory()) {
       dtc = load(new File(new File(String(System.getProperty("ocm.agent"))).getParentFile(), "dtc.js").getPath())({
         tr: tr, log: log, cls: cls, dataDir: dtcData

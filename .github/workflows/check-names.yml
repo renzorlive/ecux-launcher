@@ -2,15 +2,13 @@ name: check contributions
 on:
   workflow_dispatch:
   pull_request:
-    paths: ["names/**", "definitions/**", "ocm/check_names.py"]
+    paths: ["names/**", "definitions/**", "crates/ocm-core/src/check_names.rs"]
   push:
-    paths: ["names/**", "definitions/**", "ocm/check_names.py"]
+    paths: ["names/**", "definitions/**", "crates/ocm-core/src/check_names.rs"]
 jobs:
   check:
-    runs-on: ubuntu-latest
+    runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
-        with:
-          python-version: "3.12"
-      - run: python ocm/check_names.py
+      - uses: dtolnay/rust-toolchain@stable
+      - run: cargo run --release -- check-names

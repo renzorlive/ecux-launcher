@@ -23,7 +23,7 @@ DEFAULTS = {
     "esys_ui_scale": "",           # "" = E-Sys's own UI.Scale; "1", "1.25", ...: passed as -Dsun.java2d.uiScale
     "esys_language": "",           # "" = E-Sys's own language=; "en" / "de": E-Sys's language for that start
     # Launch options (OpenLauncher > Launch options): what E-Sys gets when started by OpenLauncher
-    "launch_labels": True, "launch_on_demand": True, "launch_tools": True, "launch_backup": True,
+    "launch_labels": True, "launch_on_demand": True, "launch_tools": True, "launch_backup": True, "launch_connect": True,
     "launch_clean": False,         # True: start E-Sys.bat exactly as it is (troubleshooting), no OpenLauncher features
     "export_all_versions": False,  # False: newest 3 versions per CAFD + versions found in your BimmerCode backups
     "cheat_sheets_dir": "",      # optional: folder of FDL cheat-sheet XMLs to import (kept local, never committed)

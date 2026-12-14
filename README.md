@@ -215,6 +215,12 @@ E-Sys started by OpenLauncher has an **OpenLauncher** section at the bottom of i
 - **Older backups are kept:** if the backup for that car already exists with different content, it's renamed to `<name>_<date-time>.xml` first. Reading an unchanged car again doesn't add a copy.
 - **Log:** every backup is written to `agent.log`. Tested on E-Sys 25.x; on other versions it's tried too (see E-Sys versions above), so check the folders after your first read.
 
+**Target auto-detect.** In E-Sys's **Connection** dialog, when you connect by **VIN** and E-Sys has found the car, the target that matches the car is selected for you:
+- Characters 4-7 of the VIN are the car's type key (`WBA5V31...` → `5V31`, a G20). Open CAFD Map's type key table (`data\fa\typekeys.tsv.gz`) gives its target series, `S18A` here, and the newest gateway target of that series in your psdzdata is selected, for example `S18A_26_11_534_V_004_000_003`. If the main series filter hides it, the filter is switched to that series.
+- A target of the right series that's already selected (yours, or E-Sys's last connection) is kept, and you can pick any other target before **Connect**. Nothing is written anywhere; `agent.log` says what was selected and why.
+- With a wrong target, E-Sys can't reach some modules (for example `HU_MGU_63_ETHERNET ... doesn't map to an item [1694]` when a G20 is connected as `F001`).
+- Off in OpenLauncher's launch options: **Target auto-detect**.
+
 ## BimmerCode Backup Editor
 OpenLauncher → **BimmerCode Backup Editor**. Pick a backup, find a parameter by name, stage values, and **Write new backup**. Your original backups are never modified. Every new backup is a byte copy with only the edited coding bytes changed, verified after writing. Read [docs/BC_EDITOR.md](docs/BC_EDITOR.md) before restoring one.
 

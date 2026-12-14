@@ -12,6 +12,7 @@ Python and Rust together, or not at all, because v3 and v4 installs read the sam
 
 | When (EST) | Commit | What |
 |---|---|---|
+| 2026-12-14 14:22 | code: v3-testing 130f63f, rust-test 9d2413f; packs: main c16bf8c, rust-test 6f2d694 | One-function data tables are also named by the reference's **shape** (its single function names values of exactly the field's length; 59 layouts, 0 wrong vs BMW's own). References that agree on the name merge their presets. `parity_harness.rs` gives Python this repo's names and packs, so it compares code on identical inputs. Packs: +74 function, +1,426 value, +207 group names in 51 CAFD ids. |
 | 2026-12-14 03:26 | code: v3-testing b9f8a2a, rust-test 12c1ca7; packs: main 511c497, rust-test edaec38 | **One-function data tables named from E-Sys Plus with value evidence** (Python and Rust together). realign names a one-function layout when every version of it shows a value the reference names (fields longer than one byte only, never SYSTEM names). Apply and the agent accept the name in a one-function group when the version at hand shows a named value. Checked against BMW's own names: 779 layouts, 0 wrong. Packs: +43 function, +1,051 value, +145 group names in 42 CAFD ids, nothing removed. Python and Rust give identical realign output (apart from Python's random value choice) and byte-identical definitions. |
 | 2026-12-14 02:29 | v3-testing 945b664, rust-test c5b213c | **Stale definitions fixed in both.** New `workspace\definitions_by_series.json` records, per main series, what its DB and its on-demand definitions were made with (launcher, definitions version, whether the FA->FP mapping existed). `needs_refresh()` also checks it. Cause: Apply names relabels only the configured series' DB while `definitions_made_with.json` covers the whole workspace, so a DB of another series could keep old names for good. `definitions_made_with.json` keeps its two keys (3.0.1 compares it as a whole). When a series' FA->FP mapping appears, `FP_<series>.xml` and its on-demand definitions are remade. The export re-exports every definition already in its folder. Python 120 tests, Rust 132 tests pass. |
 | 2026-12-14 02:02 | v3-testing 4fb2422, rust-test 26a2750 | `esys/decrypt.js` couldn't save `fafp_<series>.xml` in an install path containing a space (`StreamResult(File)` makes Xalan open a `file:` URI without decoding `%20`). Every launch spent ~19 s decrypting the mappings, and labels had no option codes. Now writes through a `FileOutputStream`. Not on `main` / `v2` yet. |
@@ -37,14 +38,15 @@ but not on its value names (`next(iter(set))`, depends on `PYTHONHASHSEED`). Rus
 ## Open decisions
 
 - **One-function data tables**: done for fields longer than one byte whose versions all show a value the reference
-  names (see the status log). Still unnamed by design: tables where E-Sys Plus names none of the version's values,
-  e.g. 000043AF 016_020_000 Lmm1 (82 presets, all unnamed). Per-version evidence for flags and multi-value fields was
+  names (see the status log). Since then also by the reference's shape (000043AF 016_020_000 Lmm1 -> `Lmm1_Data`). Per-version evidence for flags and multi-value fields was
   measured and is worse than realign (91% / 97% vs 99.66%), so it isn't used.
 - **Keep cheat-sheet comments when a transferred name replaces a placeholder** (8b4048f did this; reverted with H1 for
   parity). If wanted, change both implementations.
 - **Placeholders use legacy group names** when the group name only comes from the untrimmed packs (e.g.
   `GeneralParameter_0_0_128` in group `LWR`). Same in v3.
 - `decrypt.js` and the stale-definition fixes aren't on `main` (next v3 release) or `v2`.
+- **Function shifts** (BMW inserting functions in the middle of a group): realign can't carry names past them. Reported for
+  000017BE group 3070 from v083 (5 inserted functions) and 3072 from v071 in discussion #1.
 
 ## Would another E-Sys Plus scrape help?
 

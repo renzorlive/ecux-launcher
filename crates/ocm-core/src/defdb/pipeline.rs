@@ -96,15 +96,112 @@ pub fn on_demand_series(paths: &Paths) -> Vec<String> {
     series
 }
 
+/// What each main series' definitions were made with, kept apart from [`STAMP`] (launchers up to 3.0.1 compare
+/// `STAMP` as a whole, so extra keys there would make them refresh on every start). Apply names relabels the DB of
+/// the configured series only, so a DB of another series stayed on its old names for good once `STAMP` was current
+/// (found 2026-12-14: a G020 DB from before the realign rework survived a refresh run while G001 was configured).
+/// Definitions made before the series' FA->FP mapping existed have no option codes in their labels; they are remade
+/// once it exists. Same file and rules as `ocm/pipeline.py`.
+pub const SERIES_STAMP: &str = "definitions_by_series.json";
+
+/// One part (`db` or `on_demand`) of a series in [`SERIES_STAMP`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
+pub struct SeriesRecord {
+    #[serde(default)]
+    pub launcher: String,
+    #[serde(default)]
+    pub definitions: String,
+    #[serde(default)]
+    pub fafp: bool,
+}
+
+/// A series' entry in [`SERIES_STAMP`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
+pub struct SeriesEntry {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub db: Option<SeriesRecord>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub on_demand: Option<SeriesRecord>,
+}
+
+/// `workspace\cafd_cache\fafp_<series>.xml`.
+pub fn fafp_path(paths: &Paths, series: &str) -> PathBuf {
+    paths.workspace.join("cafd_cache").join(format!("fafp_{series}.xml"))
+}
+
+/// Read [`SERIES_STAMP`]; missing or unreadable means empty (every series counts as stale once).
+pub fn load_series_stamp(paths: &Paths) -> BTreeMap<String, SeriesEntry> {
+    fs::read_to_string(paths.workspace.join(SERIES_STAMP))
+        .ok()
+        .and_then(|raw| serde_json::from_str(&raw).ok())
+        .unwrap_or_default()
+}
+
+/// Note that `part` (`"db"` or `"on_demand"`) of `series` was just made with the installed launcher and definitions.
+pub fn record_series(paths: &Paths, series: &str, part: &str) -> Result<()> {
+    let mut data = load_series_stamp(paths);
+    let cur = current_stamp(&paths.root);
+    let rec = SeriesRecord {
+        launcher: cur.launcher,
+        definitions: cur.definitions,
+        fafp: fafp_path(paths, series).exists(),
+    };
+    let entry = data.entry(series.to_string()).or_default();
+    match part {
+        "db" => entry.db = Some(rec),
+        _ => entry.on_demand = Some(rec),
+    }
+    fs::create_dir_all(&paths.workspace)?;
+    fs::write(paths.workspace.join(SERIES_STAMP), serde_json::to_string(&data)?)?;
+    Ok(())
+}
+
+fn made_with(rec: Option<&SeriesRecord>, cur: &Stamp, fafp_exists: bool) -> bool {
+    rec.is_some_and(|r| {
+        r.launcher == cur.launcher && r.definitions == cur.definitions && (r.fafp || !fafp_exists)
+    })
+}
+
+/// `(series, "db" | "on_demand")` not made with the installed launcher and definitions, or made before the series'
+/// FA->FP mapping existed. Only the configured series' DB counts: Apply names can relabel only that one.
+pub fn stale_series(paths: &Paths) -> Vec<(String, &'static str)> {
+    let cur = current_stamp(&paths.root);
+    let data = load_series_stamp(paths);
+    let mut out = Vec::new();
+    let s = paths.cfg.series.clone();
+    if paths.db.exists()
+        && !made_with(
+            data.get(&s).and_then(|e| e.db.as_ref()),
+            &cur,
+            fafp_path(paths, &s).exists(),
+        )
+    {
+        out.push((s, "db"));
+    }
+    for t in on_demand_series(paths) {
+        if !made_with(
+            data.get(&t).and_then(|e| e.on_demand.as_ref()),
+            &cur,
+            fafp_path(paths, &t).exists(),
+        ) {
+            out.push((t, "on_demand"));
+        }
+    }
+    out
+}
+
 /// Return `true` when either a series definition DB or any on-demand CAFD exists.
 pub fn has_definitions(paths: &Paths) -> bool {
     paths.db.exists() || !on_demand_series(paths).is_empty()
 }
 
 /// Return `true` when definitions exist and were built by another launcher or definitions version
-/// (or before OpenLauncher wrote `definitions_made_with.json`).
+/// (or before OpenLauncher wrote `definitions_made_with.json`), or some series' definitions are stale
+/// (see [`SERIES_STAMP`]).
 pub fn needs_refresh(paths: &Paths) -> bool {
-    has_definitions(paths) && load_stamp(paths).as_ref() != Some(&current_stamp(&paths.root))
+    has_definitions(paths)
+        && (load_stamp(paths).as_ref() != Some(&current_stamp(&paths.root))
+            || !stale_series(paths).is_empty())
 }
 
 /// Decrypt all CAFDs + FA->FP mapping for the configured series via headless `decrypt.js`.
@@ -369,7 +466,20 @@ pub fn relabel_on_demand(
         out(&format!(
             "== Relabelling the {s} CAFDs E-Sys labelled on demand"
         ));
+        // An FP_<series>.xml made before the series' FA->FP mapping existed is remade too (runtime-defs writes it
+        // when it is missing).
+        if fafp_path(paths, s).exists() {
+            let made_with_fafp = load_series_stamp(paths)
+                .get(s)
+                .and_then(|e| e.on_demand.as_ref())
+                .is_some_and(|r| r.fafp);
+            let fp = paths.workspace.join("definitions").join(s).join(format!("FP_{s}.xml"));
+            if !made_with_fafp && fp.exists() {
+                fs::remove_file(&fp)?;
+            }
+        }
         runtime_defs::run_runtime_defs(&paths.root, &[], true, false, Some(s), None, out)?;
+        record_series(paths, s, "on_demand")?;
     }
     Ok(())
 }
@@ -392,6 +502,7 @@ pub fn build(paths: &Paths, full: bool, out: &mut impl FnMut(&str)) -> Result<()
         out("== Exporting E-Sys definitions");
         let exp_args = ExportArgs::from_paths(paths);
         export::export_db(paths, &exp_args, out)?;
+        record_series(paths, &paths.cfg.series, "db")?;
     } else if on_demand_series(paths).is_empty() {
         out("Nothing to apply names to yet: open a CAFD in E-Sys started by OpenLauncher first.");
         out("Done.");

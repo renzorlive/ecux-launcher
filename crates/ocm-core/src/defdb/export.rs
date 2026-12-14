@@ -68,6 +68,32 @@ fn ncd_name_re() -> &'static Regex {
 }
 
 /// Extract `(cafd_id, version)` pairs from SVT XML files.
+/// Versions already exported to `out_dir` (`CAFD_<id>_<mmm>_<sss>_<ppp>.xml`). They are exported again, so a
+/// definition the default selection no longer picks (e.g. from an `--all` export of an earlier build) can't keep old
+/// names: E-Sys uses any definition it finds (found 2026-12-14: 20 FLM2 00006DF0 versions still carried 2026-11-09
+/// names). Same rule as `export_defs.existing_versions`.
+pub fn existing_versions(out_dir: &Path) -> HashSet<(String, String)> {
+    let Ok(rd) = fs::read_dir(out_dir) else {
+        return HashSet::new();
+    };
+    let mut out = HashSet::new();
+    for e in rd.flatten() {
+        let name = e.file_name().to_string_lossy().to_string();
+        let Some(stem) = name.strip_prefix("CAFD_").and_then(|n| n.strip_suffix(".xml")) else {
+            continue;
+        };
+        let (cid, ver) = stem.split_at(stem.find('_').unwrap_or(stem.len()));
+        let ver = ver.strip_prefix('_').unwrap_or("");
+        let ver_ok = ver.len() == 11
+            && ver.split('_').count() == 3
+            && ver.split('_').all(|p| p.len() == 3 && p.bytes().all(|b| b.is_ascii_digit()));
+        if cid.len() == 8 && cid.bytes().all(|b| b.is_ascii_hexdigit()) && ver_ok {
+            out.insert((cid.to_ascii_uppercase(), ver.to_string()));
+        }
+    }
+    out
+}
+
 pub fn svt_versions(paths: &[PathBuf]) -> HashSet<(String, String)> {
     let mut out = HashSet::new();
     let re = svt_ver_re();
@@ -429,6 +455,8 @@ pub fn export_db(
     }
 
     let mut want = svt_versions(&args.svt);
+    // definitions already in the folder: never left with the names of an older export
+    want.extend(existing_versions(&args.out_dir));
     want.extend(esys_data_versions(&paths.cfg));
     let mut bc_folders = vec![paths.bc.join("originals"), paths.bc.join("out")];
     if !paths.cfg.bimmercode_backups_dir.is_empty() {
@@ -478,4 +506,32 @@ pub fn export_db(
         args.out_dir.display()
     ));
     Ok((pick.len(), total))
+}
+
+#[cfg(test)]
+mod existing_versions_tests {
+    use super::existing_versions;
+    use std::collections::HashSet;
+
+    #[test]
+    fn definitions_in_the_folder_are_picked_again() {
+        let d = tempfile::tempdir().unwrap();
+        for n in [
+            "CAFD_00006DF0_026_004_002.xml",
+            "CAFD_000043af_016_020_000.xml",
+            "FP_G020.xml",
+            "CAFD_00006DF0.xml",
+            "CAFD_00006DF0_026_004_002.xml.bak",
+            "notes.txt",
+        ] {
+            std::fs::write(d.path().join(n), "").unwrap();
+        }
+        let want: HashSet<(String, String)> = [
+            ("00006DF0".to_string(), "026_004_002".to_string()),
+            ("000043AF".to_string(), "016_020_000".to_string()),
+        ]
+        .into();
+        assert_eq!(existing_versions(d.path()), want);
+        assert!(existing_versions(&d.path().join("missing")).is_empty());
+    }
 }

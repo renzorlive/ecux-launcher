@@ -1245,16 +1245,83 @@ mod tests {
         assert!(paths.workspace.join("definitions/G001/CAFD_000017BE_001_002_003.xml").exists());
         assert!(paths.workspace.join("definitions/G020/CAFD_000017BE_001_002_003.xml").exists());
 
-        // Bump launcher version -> needs_refresh == true
+        // Bump launcher version -> needs_refresh == true; the stamp alone isn't enough any more: every series'
+        // definitions must be remade (definitions_by_series.json)
         fs::write(root.join("VERSION"), "v3.0.2\n").unwrap();
         assert!(needs_refresh(&paths));
         save_stamp(&paths).unwrap();
+        assert!(needs_refresh(&paths));
+        pipeline::refresh(&paths, &mut |_| {}).unwrap();
         assert!(!needs_refresh(&paths));
 
         // Bump definitions.json version -> needs_refresh == true
         fs::write(root.join("definitions.json"), r#"{"version": "2026.12.11.1", "files": {}}"#)
             .unwrap();
         assert!(needs_refresh(&paths));
+    }
+
+    /// Apply names relabels only the configured series' DB; each series' definitions are tracked on their own
+    /// (found 2026-12-14: a G020 DB kept pre-realign names after a refresh that ran while G001 was configured), and
+    /// definitions made before the series' FA->FP mapping existed are remade once it exists. Mirrors
+    /// tests/test_on_demand_relabel.py PerSeriesRefresh.
+    #[test]
+    fn per_series_refresh_after_a_series_switch_and_a_new_fafp() {
+        let tmp = TempDir::new().unwrap();
+        let root = tmp.path();
+        let mut cfg = Config::default();
+        cfg.series = "G020".into();
+        cfg.context = "none".into();
+        config::save(root, &cfg).unwrap();
+        fs::write(root.join("VERSION"), "v3.0.1\n").unwrap();
+        fs::write(root.join("definitions.json"), r#"{"version": "2026.12.10.4", "files": {}}"#).unwrap();
+        let p20 = Paths::new(root, cfg.clone());
+        let mut cfg01 = cfg.clone();
+        cfg01.series = "G001".into();
+        let p01 = Paths::new(root, cfg01);
+
+        // a G020 DB made with 2026.12.10.4, and CAFDs E-Sys labelled on demand under G001
+        fs::create_dir_all(&p20.workspace).unwrap();
+        fs::write(&p20.db, b"").unwrap();
+        pipeline::record_series(&p20, "G020", "db").unwrap();
+        write_gz(&p01.workspace.join("runtime_cafd/G001/cafd_000017BE_001_002_003.xml.gz"), &sample_cafd_xml());
+        pipeline::refresh(&p01, &mut |_| {}).unwrap();
+        assert!(!needs_refresh(&p01));
+        assert!(!needs_refresh(&p20));
+
+        // names update while G001 is configured: only G001's definitions can be remade
+        fs::write(root.join("definitions.json"), r#"{"version": "2026.12.14.1", "files": {}}"#).unwrap();
+        assert!(needs_refresh(&p01));
+        pipeline::refresh(&p01, &mut |_| {}).unwrap();
+        assert!(!needs_refresh(&p01));
+        // back on G020: its DB still has the old names
+        assert!(needs_refresh(&p20));
+        assert_eq!(pipeline::stale_series(&p20), vec![("G020".to_string(), "db")]);
+        // released launchers keep reading their stamp
+        let raw = fs::read_to_string(p20.workspace.join(STAMP)).unwrap();
+        let v: serde_json::Value = serde_json::from_str(&raw).unwrap();
+        assert_eq!(v.as_object().unwrap().len(), 2);
+
+        // the G001 FA->FP mapping appears: FP_G001.xml (made without it) and the on-demand definitions are remade
+        let fp = p01.workspace.join("definitions/G001/FP_G001.xml");
+        assert!(fp.exists());
+        fs::create_dir_all(p01.workspace.join("cafd_cache")).unwrap();
+        fs::write(
+            pipeline::fafp_path(&p01, "G001"),
+            r#"<?xml version="1.0" encoding="utf-8"?><fa2fp><fa2fpMapping><faElement code="5AC" selector="W"/><fpElement categoryVal="7" criteriaVal="4711"/></fa2fpMapping></fa2fp>"#,
+        )
+        .unwrap();
+        assert!(needs_refresh(&p01));
+        let before = fs::metadata(&fp).unwrap().len();
+        pipeline::refresh(&p01, &mut |_| {}).unwrap();
+        assert!(!needs_refresh(&p01));
+        assert!(fs::metadata(&fp).unwrap().len() > before, "FP_G001.xml remade with the mapping's option codes");
+        assert!(pipeline::load_series_stamp(&p01)["G001"].on_demand.as_ref().unwrap().fafp);
+
+        // an unreadable series stamp means one more refresh
+        fs::write(p01.workspace.join(pipeline::SERIES_STAMP), "not json").unwrap();
+        assert!(needs_refresh(&p01));
+        pipeline::refresh(&p01, &mut |_| {}).unwrap();
+        assert!(!needs_refresh(&p01));
     }
 
     #[test]

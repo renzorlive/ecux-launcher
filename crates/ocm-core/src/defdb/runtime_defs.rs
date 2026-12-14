@@ -26,9 +26,10 @@ use super::BuildArgs;
 
 /// Decrypt only the configured series' FA->FP mapping (`fafp_<series>.xml`) if it does not
 /// exist yet, using `decrypt.js` with `limit=0` and filter `"-"` into a throw-away directory.
-pub fn ensure_fafp(paths: &Paths, out: &mut impl FnMut(&str)) -> Result<()> {
+/// Returns `true` when this call made it.
+pub fn ensure_fafp(paths: &Paths, out: &mut impl FnMut(&str)) -> Result<bool> {
     if paths.fafp.exists() || paths.cfg.esys_dir.is_empty() {
-        return Ok(());
+        return Ok(false);
     }
     fs::create_dir_all(&paths.logs)?;
     let tmp = paths.workspace.join("cafd_cache").join("_fafp_only");
@@ -44,7 +45,7 @@ pub fn ensure_fafp(paths: &Paths, out: &mut impl FnMut(&str)) -> Result<()> {
     let log_path = paths.logs.join("decrypt.log");
     let _ = esys::run_script(paths, &script, &args, Some(&log_path), |line| out(line))?;
     let _ = fs::remove_dir_all(&tmp);
-    Ok(())
+    Ok(paths.fafp.exists())
 }
 
 /// Build and export definitions for `files` in an in-memory SQLite DB using the exact full-build
@@ -205,8 +206,22 @@ pub fn run_runtime_defs(
     let t0 = Instant::now();
     let fp_path = paths.generated.join(format!("FP_{}.xml", args.series));
     if prepare {
-        ensure_fafp(&paths, out)?;
-        if !fp_path.exists() {
+        if ensure_fafp(&paths, out)? {
+            // The mapping didn't exist until now: what was made without it has no option codes in its labels
+            // (e.g. decrypt.js couldn't save it in an install path with a space). Remake the FP labels and the
+            // definitions E-Sys made on demand, before E-Sys starts. Same as runtime_defs.py.
+            if fp_path.exists() {
+                fs::remove_file(&fp_path)?;
+            }
+            let cached = cafd_xml::cache_files(&rdir);
+            build_on_demand(&paths, &args, &cached, true, out)?;
+            super::pipeline::record_series(&paths, &args.series, "on_demand")?;
+            out(&format!(
+                "option codes added to FP_{}.xml and {} on-demand definition(s)",
+                args.series,
+                cached.len()
+            ));
+        } else if !fp_path.exists() {
             build_on_demand(&paths, &args, &[], true, out)?;
         }
         return Ok(());

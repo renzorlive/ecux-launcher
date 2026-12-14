@@ -1040,29 +1040,18 @@ pub fn run_cli(cmd: Command) -> Result<i32> {
                 if !paths.cfg.launch_clean {
                     esys::check_java(&paths, |line| println!("{line}"))?;
                     if paths.cfg.launch_labels {
-                        if let Err(e) =
-                            runtime_defs::ensure_fafp(&paths, &mut |line| println!("{line}"))
-                        {
-                            eprintln!(
-                                "Preparing FA->FP mapping failed ({e}); E-Sys starts anyway."
-                            );
-                        } else {
-                            let fp_path =
-                                paths.generated.join(format!("FP_{}.xml", paths.cfg.series));
-                            if !fp_path.exists() {
-                                let mut args = BuildArgs::from_paths(&paths);
-                                args.cache = paths.runtime_dir();
-                                args.cheat_names = None;
-                                if let Err(e) = runtime_defs::build_on_demand(
-                                    &paths,
-                                    &args,
-                                    &[],
-                                    true,
-                                    &mut |line| println!("{line}"),
-                                ) {
-                                    eprintln!("Preparing FP XML failed ({e}); E-Sys starts anyway.");
-                                }
-                            }
+                        // Same step as the GUI and esys.prepare (runtime-defs --prepare): the FA->FP mapping and
+                        // FP_<series>.xml, remade with the on-demand definitions when the mapping is new.
+                        if let Err(e) = runtime_defs::run_runtime_defs(
+                            &paths.root,
+                            &[],
+                            false,
+                            true,
+                            Some(&paths.cfg.series),
+                            Some(&paths.cfg.esys_dir),
+                            &mut |line| println!("{line}"),
+                        ) {
+                            eprintln!("Preparing labels failed ({e}); E-Sys starts anyway.");
                         }
                     }
                 }

@@ -1003,6 +1003,17 @@ pub fn apply_transferred(con: &mut Connection, tidx: &HashMap<String, PackData>)
                 .collect::<std::result::Result<HashMap<_, _>, _>>()?;
             res
         };
+        // functions alone in their datagroup (build_defdb.py: one_fn)
+        let one_fn: HashSet<i64> = {
+            let mut stmt = con.prepare(
+                "SELECT min(f.pk) FROM func f JOIN cafd c ON c.pk=f.cafd_pk WHERE c.cafd_id=? \
+                 GROUP BY f.dg_pk HAVING count(*) = 1",
+            )?;
+            let res = stmt
+                .query_map([cid.as_str()], |r| r.get::<_, i64>(0))?
+                .collect::<std::result::Result<HashSet<_>, _>>()?;
+            res
+        };
 
         let mut vals_by_fn: HashMap<i64, Vec<(i64, i64, String, Option<String>, Option<String>)>> =
             HashMap::new();
@@ -1074,19 +1085,18 @@ pub fn apply_transferred(con: &mut Connection, tidx: &HashMap<String, PackData>)
                     .and_then(|h| pack.groups.get(&(addr.clone(), h.clone())))
                 {
                     if let Some(fn_name) = g.functions.get(&k) {
-                        if hexes
+                        let vnames: HashMap<String, String> = hexes
                             .iter()
-                            .all(|hx| g.values.contains_key(&(st, en, mk_norm.clone(), hx.clone())))
-                        {
-                            let vnames: HashMap<String, String> = hexes
-                                .iter()
-                                .map(|hx| {
-                                    (
-                                        hx.clone(),
-                                        g.values[&(st, en, mk_norm.clone(), hx.clone())].clone(),
-                                    )
-                                })
-                                .collect();
+                            .filter_map(|hx| {
+                                g.values
+                                    .get(&(st, en, mk_norm.clone(), hx.clone()))
+                                    .map(|vn| (hx.clone(), vn.clone()))
+                            })
+                            .collect();
+                        // every value code named; or a one-function group (E-Sys Plus can't shift a name inside it)
+                        // of more than one byte where this version shows at least one value the reference names
+                        // (realign_cid, 2026-12-14)
+                        if vnames.len() == hexes.len() || (one_fn.contains(&fpk) && !vnames.is_empty() && en > st) {
                             Some((fn_name.clone(), vnames))
                         } else {
                             None
@@ -1774,5 +1784,87 @@ mod transferred_rule_tests {
             .query_row("SELECT name, name_source FROM func WHERE pk=1", [], |r| Ok((r.get(0)?, r.get(1)?)))
             .unwrap();
         assert_eq!((name.as_str(), src.as_str()), ("3004_0_0_255", "derived"));
+    }
+
+    fn one_fn_db(funcs: &[(&str, Vec<((i64, i64, &str), Vec<&str>)>)]) -> (Connection, HashMap<String, String>) {
+        let con = Connection::open_in_memory().unwrap();
+        con.execute_batch(schema::SCHEMA).unwrap();
+        con.execute_batch(
+            "CREATE TEMP TABLE dg_hash(dg_pk INTEGER PRIMARY KEY, hash TEXT);
+             INSERT INTO cafd VALUES(1, '000043AF', 16, 20, 0, '016_020_000', 'G020', 'FLM2', 'x.xml.gz');",
+        )
+        .unwrap();
+        let (mut fpk, mut vpk) = (0i64, 0i64);
+        let mut hashes = HashMap::new();
+        for (dg, (addr, fl)) in funcs.iter().enumerate() {
+            let dg = dg as i64 + 1;
+            con.execute("INSERT INTO datagroup VALUES(?, 1, ?, 'USER', 1, NULL, NULL, NULL)", params![dg, addr])
+                .unwrap();
+            let lay: Vec<(i64, i64, &str)> = fl.iter().map(|(k, _)| *k).collect();
+            let h = untrimmed::layout_hash(&lay);
+            con.execute("INSERT INTO dg_hash VALUES(?, ?)", params![dg, h]).unwrap();
+            hashes.insert(addr.to_string(), h);
+            for (i, ((st, en, mk), codes)) in fl.iter().enumerate() {
+                fpk += 1;
+                con.execute(
+                    "INSERT INTO func VALUES(?, 1, ?, ?, ?, ?, ?, 1, ?, 'FF', ?, 'derived', NULL, NULL, NULL)",
+                    params![fpk, dg, addr, i as i64, st, en, mk, format!("{addr}_{st}_{en}_255")],
+                )
+                .unwrap();
+                for (vi, x) in codes.iter().enumerate() {
+                    vpk += 1;
+                    con.execute(
+                        "INSERT INTO val VALUES(?, ?, ?, ?, 0, NULL, ?, 'derived', 1)",
+                        params![vpk, fpk, vi as i64, x, format!("wert_{:02} [x]", vi + 1)],
+                    )
+                    .unwrap();
+                }
+            }
+        }
+        (con, hashes)
+    }
+
+    fn one_fn_pack(addr: &str, h: &str, fname: &str, named: &[(&str, &str)]) -> HashMap<String, PackData> {
+        let mut g = PackGroup::default();
+        g.functions.insert((0, 251, "11111111b".into()), fname.into());
+        for (x, vn) in named {
+            g.values.insert((0, 251, "11111111b".into(), x.to_string()), vn.to_string());
+        }
+        let mut pack = PackData::default();
+        pack.groups.insert((addr.into(), h.into()), g);
+        HashMap::from([("000043AF".to_string(), pack)])
+    }
+
+    /// Mirrors tests/test_one_function_groups.py Apply.
+    #[test]
+    fn one_named_value_names_a_one_function_group_but_not_a_bigger_group() {
+        let (mut con, h) = one_fn_db(&[("3004", vec![((0, 251, "11111111b"), vec!["AA", "BB"])])]);
+        apply_transferred(&mut con, &one_fn_pack("3004", &h["3004"], "Lmm2_Data", &[("AA", "Wert_1")])).unwrap();
+        let (name, src): (String, String) =
+            con.query_row("SELECT name, name_source FROM func WHERE pk=1", [], |r| Ok((r.get(0)?, r.get(1)?))).unwrap();
+        assert_eq!((name.as_str(), src.as_str()), ("Lmm2_Data (?)", "transferred"));
+        let labels: Vec<String> = con
+            .prepare("SELECT label FROM val ORDER BY idx")
+            .unwrap()
+            .query_map([], |r| r.get(0))
+            .unwrap()
+            .collect::<std::result::Result<_, _>>()
+            .unwrap();
+        assert_eq!(labels, vec!["wert_01 Wert_1 [x]", "wert_02 [x]"]);
+
+        // no named value in this version: placeholder stays
+        let (mut con, h) = one_fn_db(&[("3004", vec![((0, 251, "11111111b"), vec!["CC", "DD"])])]);
+        apply_transferred(&mut con, &one_fn_pack("3004", &h["3004"], "Lmm2_Data", &[("AA", "Wert_1")])).unwrap();
+        let src: String = con.query_row("SELECT name_source FROM func WHERE pk=1", [], |r| r.get(0)).unwrap();
+        assert_eq!(src, "derived");
+
+        // a group with more functions still needs every value named
+        let (mut con, h) = one_fn_db(&[(
+            "3004",
+            vec![((0, 251, "11111111b"), vec!["AA", "BB"]), ((252, 252, "11111111b"), vec!["00"])],
+        )]);
+        apply_transferred(&mut con, &one_fn_pack("3004", &h["3004"], "Lmm2_Data", &[("AA", "Wert_1")])).unwrap();
+        let src: String = con.query_row("SELECT name_source FROM func WHERE pk=1", [], |r| r.get(0)).unwrap();
+        assert_eq!(src, "derived");
     }
 }

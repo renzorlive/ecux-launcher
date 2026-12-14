@@ -1472,8 +1472,21 @@ pub fn same_neighbourhood(
 }
 
 /// Read every layout of `ids` from definition SQLite DBs.
+/// Per CAFD id: `(address, layout hash) -> value codes of every version` of each one-function layout.
+pub type OneFnCodes = HashMap<(String, String), Vec<BTreeSet<String>>>;
+
 pub fn cache_layouts(dbs: &[PathBuf], ids: &[String]) -> Result<HashMap<String, CafdLayouts>> {
+    Ok(cache_layouts_one_fn(dbs, ids)?.0)
+}
+
+/// [`cache_layouts`] plus, for one-function layouts, the value codes of every version (Python
+/// `cache_layouts(dbs, ids, one_fn)`).
+pub fn cache_layouts_one_fn(
+    dbs: &[PathBuf],
+    ids: &[String],
+) -> Result<(HashMap<String, CafdLayouts>, HashMap<String, OneFnCodes>)> {
     let mut out: HashMap<String, CafdLayouts> = HashMap::new();
+    let mut one_fn: HashMap<String, OneFnCodes> = HashMap::new();
     let mut unique_ids: Vec<String> = ids
         .iter()
         .map(|s| s.to_uppercase())
@@ -1522,12 +1535,21 @@ pub fn cache_layouts(dbs: &[PathBuf], ids: &[String]) -> Result<HashMap<String, 
 
             let flush = |cur: &Option<(String, String, i64)>,
                          fs_buf: &Vec<(FieldKey, BTreeSet<String>, String)>,
-                         out: &mut HashMap<String, CafdLayouts>| {
+                         out: &mut HashMap<String, CafdLayouts>,
+                         one_fn: &mut HashMap<String, OneFnCodes>| {
                 let Some((cid, addr, _dpk)) = cur else {
                     return;
                 };
                 let keys: Vec<FieldKey> = fs_buf.iter().map(|f| f.0.clone()).collect();
                 let h = layout_hash_owned(&keys);
+                if fs_buf.len() == 1 {
+                    one_fn
+                        .entry(cid.clone())
+                        .or_default()
+                        .entry((addr.clone(), h.clone()))
+                        .or_default()
+                        .push(fs_buf[0].1.clone());
+                }
                 let have = out
                     .entry(cid.clone())
                     .or_default()
@@ -1570,7 +1592,7 @@ pub fn cache_layouts(dbs: &[PathBuf], ids: &[String]) -> Result<HashMap<String, 
             for row in rows {
                 let (fpk, dpk, cid, addr, st, en, mk) = row?;
                 if cur.as_ref().is_none_or(|c| c.2 != dpk) {
-                    flush(&cur, &fs_buf, &mut out);
+                    flush(&cur, &fs_buf, &mut out, &mut one_fn);
                     cur = Some((cid.to_uppercase(), addr.to_uppercase(), dpk));
                     fs_buf.clear();
                 }
@@ -1579,11 +1601,11 @@ pub fn cache_layouts(dbs: &[PathBuf], ids: &[String]) -> Result<HashMap<String, 
                 let rp = rule_print(v);
                 fs_buf.push(((st, en, norm_mask(&mk)), cs, rp));
             }
-            flush(&cur, &fs_buf, &mut out);
+            flush(&cur, &fs_buf, &mut out, &mut one_fn);
         }
     }
 
-    Ok(out)
+    Ok((out, one_fn))
 }
 
 /// Realign one CAFD id from `raw/` + `raw/byindex/` onto `layouts` and write `transferred/<CID>.tsv.gz`.
@@ -1591,6 +1613,17 @@ pub fn realign_cid(
     root: &Path,
     cid: &str,
     layouts: &CafdLayouts,
+    out_log: &mut impl FnMut(&str),
+) -> Result<BTreeMap<&'static str, usize>> {
+    realign_cid_one_fn(root, cid, layouts, &OneFnCodes::new(), out_log)
+}
+
+/// [`realign_cid`] with the value codes of every version of the one-function layouts ([`cache_layouts_one_fn`]).
+pub fn realign_cid_one_fn(
+    root: &Path,
+    cid: &str,
+    layouts: &CafdLayouts,
+    one_fn: &OneFnCodes,
     out_log: &mut impl FnMut(&str),
 ) -> Result<BTreeMap<&'static str, usize>> {
     let cid_u = cid.to_uppercase();
@@ -1863,6 +1896,88 @@ pub fn realign_cid(
         }
     }
 
+    // One-function groups (2026-12-14, same as ocm/untrimmed.py): E-Sys Plus names function 0 by index and can't
+    // shift a name inside a group with one function. Such a layout gets the reference's name when every version of it
+    // in the DBs has at least one value code the reference names (E-Sys Plus names values by value). Measured against
+    // BMW's own names: 779 layouts, 0 wrong. Only fields longer than one byte (data tables): a one-byte value such
+    // as 00 matches any setting, and a reused address then borrowed another group's names (00003860 3002-3004 got
+    // TL_ID / CAF_ID / SIGNATURE). apply_transferred and the agent also need a named value in the version.
+    const SYSTEM_NAMES: [&str; 3] = ["TL_ID", "CAF_ID", "SIGNATURE"];
+    type OneFnCand = (String, Vec<(String, String)>, String);
+    let mut cand: BTreeMap<(String, String), BTreeSet<OneFnCand>> = BTreeMap::new();
+    if !one_fn.is_empty() {
+        for ((a, _ref), x) in &byidx {
+            let Some(addr_layouts) = layouts.get(a) else {
+                continue;
+            };
+            if x.func_names.len() != 1 {
+                continue;
+            }
+            let Some(fname) = x.func_names.get(&0) else {
+                continue;
+            };
+            if is_placeholder(fname) {
+                continue;
+            }
+            let gname_u = x.group_name.clone().unwrap_or_default().to_uppercase();
+            if SYSTEM_NAMES.contains(&fname.to_uppercase().as_str()) || SYSTEM_NAMES.contains(&gname_u.as_str()) {
+                continue;
+            }
+            let vnames: BTreeMap<&String, &String> = x
+                .param_names
+                .get(&0)
+                .map(|m| m.iter().filter(|(_, n)| !n.is_empty()).collect())
+                .unwrap_or_default();
+            for (h, fs) in addr_layouts {
+                if fs.len() != 1 || fs[0].0 .1 <= fs[0].0 .0 {
+                    continue;
+                }
+                let Some(vcs) = one_fn.get(&(a.clone(), h.clone())) else {
+                    continue;
+                };
+                if vcs.is_empty() || !vcs.iter().all(|cs| cs.iter().any(|c| vnames.contains_key(c))) {
+                    continue;
+                }
+                let codes: BTreeSet<&String> = vcs.iter().flatten().collect();
+                let vs: Vec<(String, String)> = codes
+                    .iter()
+                    .filter_map(|c| vnames.get(*c).map(|n| ((*c).clone(), (*n).clone())))
+                    .collect();
+                cand.entry((a.clone(), h.clone())).or_default().insert((
+                    fname.clone(),
+                    vs,
+                    x.group_name.clone().unwrap_or_default(),
+                ));
+            }
+        }
+    }
+    for ((a, h), got) in cand {
+        let names: HashSet<String> = got.iter().map(|g| g.0.to_uppercase()).collect();
+        let values: HashSet<&Vec<(String, String)>> = got.iter().map(|g| &g.1).collect();
+        if names.len() != 1 || values.len() != 1 {
+            *counts
+                .entry("one-function layouts two references name differently")
+                .or_insert(0) += 1;
+            continue;
+        }
+        let k = layouts[&a][&h][0].0.clone();
+        let e = out_pack.groups.entry((a.clone(), h.clone())).or_default();
+        if e.functions.contains_key(&k) {
+            continue;
+        }
+        let (fname, vs, gname) = got.into_iter().next().unwrap();
+        e.functions.insert(k.clone(), fname);
+        for (x, vn) in vs {
+            e.values.insert((k.0, k.1, k.2.clone(), x), vn);
+        }
+        if e.group_name.is_none() && !gname.is_empty() {
+            e.group_name = Some(gname);
+        }
+        *counts
+            .entry("one-function layouts named by value evidence")
+            .or_insert(0) += 1;
+    }
+
     out_pack
         .groups
         .retain(|_, e| e.group_name.is_some() || !e.functions.is_empty());
@@ -1892,12 +2007,14 @@ pub fn realign(
         }
         None => collect_tsv_gz_ids(&[raw_dir(root), byindex_dir(root)]),
     };
-    let layouts = cache_layouts(dbs, &id_list)?;
+    let (layouts, one_fn) = cache_layouts_one_fn(dbs, &id_list)?;
     let empty_layouts = CafdLayouts::new();
+    let empty_one_fn = OneFnCodes::new();
     let mut total: BTreeMap<&'static str, usize> = BTreeMap::new();
     for cid in &id_list {
         let lay = layouts.get(cid).unwrap_or(&empty_layouts);
-        let c = realign_cid(root, cid, lay, &mut out)?;
+        let ofn = one_fn.get(cid).unwrap_or(&empty_one_fn);
+        let c = realign_cid_one_fn(root, cid, lay, ofn, &mut out)?;
         for (k, v) in c {
             *total.entry(k).or_insert(0) += v;
         }
@@ -3749,5 +3866,105 @@ mod tests {
             .map(|((_, h), _)| h)
             .collect();
         assert_eq!(refs, vec![&h_first], "the reference belongs to the first layout in DB order");
+    }
+
+    /// One-function groups get E-Sys Plus's name when every version shows a value the reference names (2026-12-14).
+    /// Mirrors tests/test_one_function_groups.py Realign.
+    fn one_fn_realign(
+        cid: &str,
+        byidx_rows: &[(usize, &str, &str, &str)],
+        nfuncs_in_ref: usize,
+        versions: &[&[&str]],
+        k: FieldKey,
+    ) -> (BTreeMap<&'static str, usize>, Option<PackGroup>) {
+        let tmp = TempDir::new().unwrap();
+        let root = tmp.path();
+        let mut byidx: ByIndexData = BTreeMap::new();
+        let mut e = ByIndexEntry::default();
+        e.group_name = Some("G3004".into());
+        for (i, fname, code, vn) in byidx_rows {
+            e.func_names.insert(*i, fname.to_string());
+            if vn.is_empty() {
+                e.absent.entry(*i).or_default().insert(code.to_string());
+            } else {
+                e.param_names.entry(*i).or_default().insert(code.to_string(), vn.to_string());
+            }
+        }
+        assert_eq!(e.func_names.len(), nfuncs_in_ref);
+        byidx.insert(("3004".into(), "120_068_000".into()), e);
+        save_index(&byindex_dir(root).join(format!("{cid}.tsv.gz")), &byidx).unwrap();
+        let h = layout_hash(&[(k.0, k.1, k.2.as_str())]);
+        let mut layouts: CafdLayouts = HashMap::new();
+        layouts
+            .entry("3004".into())
+            .or_default()
+            .insert(h.clone(), vec![(k.clone(), bset_of(versions[0]), BTreeSet::new())]);
+        let mut one_fn = OneFnCodes::new();
+        one_fn.insert(("3004".into(), h.clone()), versions.iter().map(|v| bset_of(v)).collect());
+        let n = realign_cid_one_fn(root, cid, &layouts, &one_fn, &mut |_| {}).unwrap();
+        let tr = load_pack(&transferred_dir(root).join(format!("{cid}.tsv.gz"))).unwrap();
+        (n, tr.groups.get(&("3004".to_string(), h)).cloned())
+    }
+
+    #[test]
+    fn test_one_function_data_table_with_a_named_value_in_every_version_is_named() {
+        let k: FieldKey = (0, 251, "11111111b".into());
+        let (n, g) = one_fn_realign(
+            "000043AF",
+            &[(0, "Lmm2_Data", "AA", "Wert_1"), (0, "Lmm2_Data", "BB", "")],
+            1,
+            &[&["AA", "BB"], &["AA", "CC"]],
+            k.clone(),
+        );
+        assert_eq!(n.get("one-function layouts named by value evidence"), Some(&1));
+        let g = g.unwrap();
+        assert_eq!(g.functions[&k], "Lmm2_Data");
+        assert_eq!(g.values.len(), 1);
+        assert_eq!(g.values[&(0, 251, "11111111b".into(), "AA".into())], "Wert_1");
+        assert_eq!(g.group_name.as_deref(), Some("G3004"));
+    }
+
+    #[test]
+    fn test_one_function_version_without_a_named_value_keeps_the_layout_unnamed() {
+        // 000026F7 group 3004: the same one-byte layout is 00/01 in 049_x and 2B/2D/2E in 051_x
+        let k: FieldKey = (0, 0, "11111111b".into());
+        let (n, g) = one_fn_realign(
+            "000026F7",
+            &[(0, "MAX_MUX", "2B", "default"), (0, "MAX_MUX", "2D", "45"), (0, "MAX_MUX", "2E", "")],
+            1,
+            &[&["00", "01"], &["29"], &["2B", "2D", "2E"]],
+            k.clone(),
+        );
+        assert_eq!(n.get("one-function layouts named by value evidence"), None);
+        assert!(g.is_none_or(|g| !g.functions.contains_key(&k)));
+    }
+
+    #[test]
+    fn test_one_function_one_byte_fields_are_left_alone() {
+        // 00 or 01 matches any one-byte setting: a reused address borrowed another group's name that way
+        let k: FieldKey = (0, 0, "11111111b".into());
+        let (n, g) = one_fn_realign(
+            "00003860",
+            &[(0, "SIGNATURE_X", "00", "Wert_1"), (0, "SIGNATURE_X", "01", "")],
+            1,
+            &[&["00", "01"], &["00"]],
+            k.clone(),
+        );
+        assert_eq!(n.get("one-function layouts named by value evidence"), None);
+        assert!(g.is_none_or(|g| !g.functions.contains_key(&k)));
+    }
+
+    #[test]
+    fn test_one_function_reference_with_more_functions_there_is_not_used() {
+        let k: FieldKey = (0, 251, "11111111b".into());
+        let (n, g) = one_fn_realign(
+            "000043AF",
+            &[(0, "Lmm2_Data", "AA", "Wert_1"), (1, "Lmm2_Extra", "01", "Wert_1")],
+            2,
+            &[&["AA"], &["AA", "CC"]],
+            k.clone(),
+        );
+        assert_eq!(n.get("one-function layouts named by value evidence"), None);
+        assert!(g.is_none_or(|g| !g.functions.contains_key(&k)));
     }
 }

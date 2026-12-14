@@ -374,6 +374,12 @@
     for (var h in hexes) if (!g.V[uKey + "|" + h]) return false;
     return true;
   }
+  // at least one of these value codes is named in layout g (enough for a one-function group of more than one
+  // byte: build_defdb.py apply_transferred)
+  function namesAnyValue(g, uKey, hexes) {
+    for (var h in hexes) if (g.V[uKey + "|" + h]) return true;
+    return false;
+  }
   function fieldMatch(uPack, addr, uKey, hexes) {
     var cand = (uPack && uPack.pos) ? uPack.pos[addr + "|" + uKey] : null;
     if (!cand) return null;
@@ -658,7 +664,8 @@
             if (eRej) addNote(esysPlusNameNote(eRej));
             untrimmedHits++;
           } else if (tG && tG.F[uKey] && !(uG && uG.F[uKey]) && isPlaceholder(fn.getName())
-                     && namesValues(tG, uKey, fnHexes, true)) {
+                     && (namesValues(tG, uKey, fnHexes, true)
+                         || (fns.size() === 1 && end > start && namesAnyValue(tG, uKey, fnHexes)))) {
             // a layout realign decided (ocm/untrimmed.py): its name for this field
             fn.setName(tG.F[uKey] + POS_MARK);
             addNote(TRANSFER_NOTE);

@@ -133,6 +133,16 @@
   if (fdl1TreeNode === null && legacyCafClass === null) log("Fdl1TreeNode not found: renamed values may not show in E-Sys's value lists");
   function isLegacyCaf(obj) { return legacyCafClass !== null && obj !== null && legacyCafClass.isInstance(obj); }
 
+  // The JAXB API matching a model class: javax.xml.bind up to E-Sys 25.x, jakarta.xml.bind on 26.x, whose domain
+  // classes carry jakarta annotations (javax JAXB writes them empty: a CAF comes out as <data/>).
+  function jaxbFor(c) {
+    var anns = c.getAnnotations();
+    for (var i = 0; i < anns.length; i++) {
+      if (String(anns[i].annotationType().getName()).indexOf("jakarta.") === 0) return Packages.jakarta.xml.bind;
+    }
+    return Packages.javax.xml.bind;
+  }
+
   function saveCafXml(caf, file) {
     file.getParentFile().mkdirs();
     var tmp = new File(file.getPath() + ".tmp");
@@ -143,9 +153,9 @@
         if (!legacyCtx) legacyCtx = javax.xml.bind.JAXBContext.newInstance("com.bmw.esys.domain.base.caf");
         legacyCtx.createMarshaller().marshal(caf, os);
       } else {
-        var cls = caf.getClass();
-        if (!jaxbCtx) jaxbCtx = javax.xml.bind.JAXBContext.newInstance(Java.to([cls], "java.lang.Class[]"));
-        jaxbCtx.createMarshaller().marshal(new javax.xml.bind.JAXBElement(new javax.xml.namespace.QName(CAF_NS, "caf"), cls, caf), os);
+        var cls = caf.getClass(), JB = jaxbFor(cls);
+        if (!jaxbCtx) jaxbCtx = JB.JAXBContext.newInstance(Java.to([cls], "java.lang.Class[]"));
+        jaxbCtx.createMarshaller().marshal(new JB.JAXBElement(new javax.xml.namespace.QName(CAF_NS, "caf"), cls, caf), os);
       }
     } finally { os.close(); }
     if (file.exists()) file["delete"]();

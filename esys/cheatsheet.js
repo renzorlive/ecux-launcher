@@ -249,7 +249,17 @@
     var ctl = h.cls("com.bmw.esys.gui.control.EsysController");
     var inst = h.field(null, ctl, "instance").get(null);
     var mc = inst.getCachedModules().get("FDLEditor");
-    return mc ? mc.getFDLController() : null;
+    if (!mc) return null;
+    if (typeof mc.getFDLController === "function") return mc.getFDLController();
+    // 26.x: the FDL module (FdlEditorController) keeps its FdlTreeController, same setValue, in a private field
+    for (var c = mc.getClass(); c !== null; c = c.getSuperclass()) {
+      try {
+        var f = c.getDeclaredField("fdlTreeController");
+        f.setAccessible(true);
+        return f.get(mc);
+      } catch (eF) {}
+    }
+    return null;
   }
 
   function goTo(tree, node) {
@@ -498,8 +508,9 @@
   var split = null, lastCaf = null;
 
   function open() {
-    var ctl = Java.type("com.bmw.esys.gui.control.EsysController");
-    var inst = h.field(null, h.cls("com.bmw.esys.gui.control.EsysController"), "instance").get(null);
+    var ctlClass = h.cls("com.bmw.esys.gui.control.EsysController");    // EsysGUIController on 26.x
+    var ctl = Java.type(ctlClass.getName());                            // for its static openModule(...)
+    var inst = h.field(null, ctlClass, "instance").get(null);
     var frame = h.esysFrame();
     var curField = h.field(null, h.cls("com.bmw.esys.gui.control.EsysFrame"), "currentView");
     // Is E-Sys's FDL editor view (or our split around it) what's on screen? E-Sys's "current module" isn't enough: one

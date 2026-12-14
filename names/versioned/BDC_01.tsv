@@ -146,3 +146,31 @@
 000017BE	3070	162	162	11100000b		UNBELEGT	E-Sys Ultra function list of v083 group 3070, shared by Inspelning (discussion #1); by function index	083,085
 000017BE	3070	163	163	11111111b		CORONA_2_LUMINOSITY	E-Sys Ultra function list of v083 group 3070, shared by Inspelning (discussion #1); by function index	083,085
 000017BE	3070	164	164	11111111b		CORONA_2_LUMINOSITY_MAX_DIMMED	E-Sys Ultra function list of v083 group 3070, shared by Inspelning (discussion #1); by function index	083,085
+# 000017BE group 3072: E-Sys Plus's 26 names fit v062; v071 appended two fields at byte 188 (left unnamed).
+000017BE	3072					LaMaster0	E-Sys Plus reference 076_102_000 by function index: fits v062 directly; fields 0-25 unchanged from v071 (Inspelning, discussion #1)	062-085
+000017BE	3072	0	0	00000001b		C_FLC_AX_DYN_ENA	E-Sys Plus reference 076_102_000 by function index: fits v062 directly; fields 0-25 unchanged from v071 (Inspelning, discussion #1)	062-085
+000017BE	3072	0	0	00000010b		C_FLC_HSS_SUBST_ENA	E-Sys Plus reference 076_102_000 by function index: fits v062 directly; fields 0-25 unchanged from v071 (Inspelning, discussion #1)	062-085
+000017BE	3072	0	0	00000100b		C_FLC_REAR_HSS_TRAILER_ENA	E-Sys Plus reference 076_102_000 by function index: fits v062 directly; fields 0-25 unchanged from v071 (Inspelning, discussion #1)	062-085
+000017BE	3072	0	0	00001000b		C_FLC_REAR_HSS_DYN_DEC_DIS	E-Sys Plus reference 076_102_000 by function index: fits v062 directly; fields 0-25 unchanged from v071 (Inspelning, discussion #1)	062-085
+000017BE	3072	0	0	00010000b		C_FLC_FASTA_ENA	E-Sys Plus reference 076_102_000 by function index: fits v062 directly; fields 0-25 unchanged from v071 (Inspelning, discussion #1)	062-085
+000017BE	3072	0	0	11100000b		UNBELEGT	E-Sys Plus reference 076_102_000 by function index: fits v062 directly; fields 0-25 unchanged from v071 (Inspelning, discussion #1)	062-085
+000017BE	3072	1	1	11111111b		C_FLC_MOVING_AV_FOR_HEIGHT_FILTER	E-Sys Plus reference 076_102_000 by function index: fits v062 directly; fields 0-25 unchanged from v071 (Inspelning, discussion #1)	062-085
+000017BE	3072	2	2	11111111b		C_FLC_T_FILTER_AX_HI	E-Sys Plus reference 076_102_000 by function index: fits v062 directly; fields 0-25 unchanged from v071 (Inspelning, discussion #1)	062-085
+000017BE	3072	3	3	11111111b		C_FLC_T_FILTER_V_FOR_AX	E-Sys Plus reference 076_102_000 by function index: fits v062 directly; fields 0-25 unchanged from v071 (Inspelning, discussion #1)	062-085
+000017BE	3072	4	4	11111111b		C_FLC_PRED_AX_SIG	E-Sys Plus reference 076_102_000 by function index: fits v062 directly; fields 0-25 unchanged from v071 (Inspelning, discussion #1)	062-085
+000017BE	3072	5	5	11111111b		C_FLC_PRED_AX_SIG_MEAS	E-Sys Plus reference 076_102_000 by function index: fits v062 directly; fields 0-25 unchanged from v071 (Inspelning, discussion #1)	062-085
+000017BE	3072	6	6	11111111b		C_FLC_REAR_HSS_THRES_LO	E-Sys Plus reference 076_102_000 by function index: fits v062 directly; fields 0-25 unchanged from v071 (Inspelning, discussion #1)	062-085
+000017BE	3072	7	7	11111111b		C_FLC_REAR_HSS_THRES_UP	E-Sys Plus reference 076_102_000 by function index: fits v062 directly; fields 0-25 unchanged from v071 (Inspelning, discussion #1)	062-085
+000017BE	3072	8	8	11111111b		C_FLC_REAR_HSS_DYN_AC_THRES	E-Sys Plus reference 076_102_000 by function index: fits v062 directly; fields 0-25 unchanged from v071 (Inspelning, discussion #1)	062-085
+000017BE	3072	9	9	11111111b		C_FLC_REAR_HSS_DYN_AC_THRES_HYST_LO	E-Sys Plus reference 076_102_000 by function index: fits v062 directly; fields 0-25 unchanged from v071 (Inspelning, discussion #1)	062-085
+000017BE	3072	10	10	11111111b		C_FLC_REAR_HSS_DYN_BR_THRES	E-Sys Plus reference 076_102_000 by function index: fits v062 directly; fields 0-25 unchanged from v071 (Inspelning, discussion #1)	062-085
+000017BE	3072	11	11	11111111b		C_FLC_REAR_HSS_DYN_BR_THRES_HYST_LO	E-Sys Plus reference 076_102_000 by function index: fits v062 directly; fields 0-25 unchanged from v071 (Inspelning, discussion #1)	062-085
+000017BE	3072	12	12	11111111b		C_FLC_REAR_HSS_TRAI_ERR_OFFSET	E-Sys Plus reference 076_102_000 by function index: fits v062 directly; fields 0-25 unchanged from v071 (Inspelning, discussion #1)	062-085
+000017BE	3072	13	13	11111111b		C_FLC_REAR_HSS_DYN_DEC_THRES	E-Sys Plus reference 076_102_000 by function index: fits v062 directly; fields 0-25 unchanged from v071 (Inspelning, discussion #1)	062-085
+000017BE	3072	14	14	11111111b		C_FLC_REAR_HSS_DYN_DEC_THRES_HYST_LO	E-Sys Plus reference 076_102_000 by function index: fits v062 directly; fields 0-25 unchanged from v071 (Inspelning, discussion #1)	062-085
+000017BE	3072	15	15	11111111b		C_FLC_REAR_HSS_FAIL	E-Sys Plus reference 076_102_000 by function index: fits v062 directly; fields 0-25 unchanged from v071 (Inspelning, discussion #1)	062-085
+000017BE	3072	16	47	11111111b		LUT_FLC_REAR_HSS_NO_LOAD	E-Sys Plus reference 076_102_000 by function index: fits v062 directly; fields 0-25 unchanged from v071 (Inspelning, discussion #1)	062-085
+000017BE	3072	48	79	11111111b		LUT_FLC_REAR_HSS_LOAD	E-Sys Plus reference 076_102_000 by function index: fits v062 directly; fields 0-25 unchanged from v071 (Inspelning, discussion #1)	062-085
+000017BE	3072	80	111	11111111b		LUT_FLC_THRES_REAR_HSS	E-Sys Plus reference 076_102_000 by function index: fits v062 directly; fields 0-25 unchanged from v071 (Inspelning, discussion #1)	062-085
+000017BE	3072	112	149	11111111b		LUT_FLC_THETA_X	E-Sys Plus reference 076_102_000 by function index: fits v062 directly; fields 0-25 unchanged from v071 (Inspelning, discussion #1)	062-085
+000017BE	3072	150	187	11111111b		LUT_FLC_THETA_Y	E-Sys Plus reference 076_102_000 by function index: fits v062 directly; fields 0-25 unchanged from v071 (Inspelning, discussion #1)	062-085

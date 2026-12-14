@@ -77,6 +77,7 @@ class GitDefinitions(unittest.TestCase):
                   mock.patch.object(dm, "scan", lambda root=None: scan(self.clone)),
                   mock.patch.object(dm, "load", lambda path=None: load(os.path.join(self.clone, "definitions.json"))),
                   mock.patch.object(config, "paths", lambda cfg=None: mock.Mock(workspace=self.ws)),
+                  mock.patch.object(U, "defs_url", lambda: self.up),
                   mock.patch.object(U, "check", return_value=("2026.01.01.1", "2026.01.02.1", True))):
             p.start()
             self.addCleanup(p.stop)
@@ -114,6 +115,19 @@ class GitDefinitions(unittest.TestCase):
         git(self.clone, "reset", "-q", "--hard", "origin/main")                 # no local commit: pull works
         self.assertEqual(U.update({}, lambda m: None), "2026.01.02.1")
         self.assertEqual(self.read("ocm/tool.py"), "v2 upstream code\n")        # a real pull brings the code too
+
+    def test_fork_behind_on_definitions_takes_them_from_the_definitions_repo(self):
+        """A fork (the clone's origin) can pull fine but still have older definitions than DEFS_REPO."""
+        fork = os.path.join(self.tmp, "fork")
+        subprocess.run(["git", "clone", "-q", "--bare", self.clone, fork], check=True, capture_output=True)
+        git(self.clone, "remote", "set-url", "origin", fork)
+        git(self.clone, "fetch", "-q", "origin")
+        git(self.clone, "branch", "-q", "--set-upstream-to=origin/main", "main")
+        out = []
+        self.assertEqual(U.update({}, out.append), "2026.01.02.1")
+        self.assertEqual(self.read("names/BDC.tsv"), "new name\n")             # from the definitions repo
+        self.assertEqual(self.read("ocm/tool.py"), "my local change\n")        # the fork's code
+        self.assertTrue(any("taking those" in str(m) for m in out))
 
 
 if __name__ == "__main__":

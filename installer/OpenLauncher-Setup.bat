@@ -21,7 +21,7 @@ exit /b %RC%
 #PS-START
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
-$Repo = 'shamair28/OpenCAFDMap'          # fixed on purpose: setup only installs from this repository
+$Repo = 'renzorlive/ECUX'                  # fixed on purpose: setup only installs from this repository
 $Quiet = $env:OCM_SETUP_QUIET -eq '1'
 $Keep = @('workspace', 'config.json')     # never touched by an upgrade
 

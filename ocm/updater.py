@@ -12,11 +12,12 @@ How it works
     file against the manifest, backs up any of your local edits, and swaps in the three folders.
     Nothing outside names\, definitions\ and data\ is touched (code updates: download a release or
     git pull). A git clone is updated with `git pull --ff-only` instead; when that can't run (local commits, another
-    branch), only names\, definitions\, data\ and definitions.json are taken from origin/main and the code and
+    branch), only names\, definitions\, data\ and definitions.json are taken from DEFS_REPO's main and the code and
     history are left as they are.
   - Your workspace (DB, my_names.tsv, settings) is never touched; afterwards OpenLauncher re-applies
     names so E-Sys picks up the new definitions.
-  - Updates only ever come from UPDATE_REPO below (github.com, HTTPS); it can't be changed in settings.
+  - Updates only ever come from UPDATE_REPO (launcher) and DEFS_REPO (definitions) below, from brand.py (github.com,
+    HTTPS); they can't be changed in settings.
 """
 import argparse
 import datetime
@@ -33,13 +34,15 @@ import urllib.request
 import zipfile
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import brand  # noqa: E402
 import config  # noqa: E402
 import defs_manifest as dm  # noqa: E402
 
 # The update source is fixed in code on purpose: it is not a setting, so nothing in config.json (or a
 # tampered settings file) can point OpenLauncher at someone else's repository. Forks change these lines.
-UPDATE_REPO = "shamair28/OpenCAFDMap"
-UPDATE_BRANCH = "main"
+UPDATE_REPO = brand.LAUNCHER_REPO     # launcher releases and setup
+DEFS_REPO = brand.DEFS_REPO           # shared names and definitions
+UPDATE_BRANCH = brand.DEFS_BRANCH
 MAX_ZIP = 300 * 1024 * 1024
 UA = {"User-Agent": "OpenCAFDMap-updater"}
 
@@ -49,8 +52,8 @@ class UpdateError(Exception):
 
 
 def source(cfg=None):
-    """Where updates come from (cfg is ignored: the source is not configurable)."""
-    return UPDATE_REPO, UPDATE_BRANCH
+    """Where definition updates come from (cfg is ignored: the source is not configurable)."""
+    return DEFS_REPO, UPDATE_BRANCH
 
 
 def vtuple(v):
@@ -133,9 +136,13 @@ def update(cfg, out=print):
         out("This install is a git clone: git pull --ff-only")
         r = subprocess.run(["git", "-C", config.ROOT, "pull", "--ff-only"], capture_output=True, text=True)
         out((r.stdout + r.stderr).strip())
-        if r.returncode == 0:
+        if r.returncode != 0:
+            out("git pull can't fast-forward (local commits or changes): taking only the definitions from git")
+            return git_definitions(out)
+        if vtuple(installed().get("version", "0")) >= vtuple(new_v):
             return installed().get("version")
-        out("git pull can't fast-forward (local commits or changes): taking only the definitions from git")
+        # the launcher's repository can be behind the definitions' (a fork that hasn't merged them yet)
+        out(f"The pulled code has definitions {installed().get('version')}, {DEFS_REPO} has {new_v}: taking those")
         return git_definitions(out)
 
     repo, branch = source(cfg)
@@ -414,14 +421,20 @@ def git_update(force=False, out=print, target=None):
     return True
 
 
+def defs_url():
+    return f"https://github.com/{DEFS_REPO}.git"
+
+
 def git_definitions(out=print):
     """Definitions update for a clone that can't fast-forward (local commits, another branch, local edits): only
-    names\\, definitions\\, data\\ and definitions.json are taken from origin/main, through git (so git checks the
+    names\\, definitions\\, data\\ and definitions.json are taken from DEFS_REPO's main, through git (so git checks the
     content); the code, the branch and its history are left as they are. Your own edits to those files are backed
     up first, as in a download update. Files then match origin/main, so a later pull or merge brings no conflicts
     there. Returns the new version."""
-    _git_fetch(UPDATE_BRANCH)
-    src = f"origin/{UPDATE_BRANCH}"
+    # from DEFS_REPO itself, whatever this clone's origin is (a fork's origin can be behind on definitions)
+    _git("fetch", "--quiet", defs_url(), f"+refs/heads/{UPDATE_BRANCH}:refs/remotes/definitions/{UPDATE_BRANCH}",
+         timeout=180)
+    src = f"definitions/{UPDATE_BRANCH}"
     changed = local_changes()
     if changed:
         bdir = backup_local_changes(changed, "definitions")

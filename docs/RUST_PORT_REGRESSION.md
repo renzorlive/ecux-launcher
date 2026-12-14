@@ -12,6 +12,7 @@ Python and Rust together, or not at all, because v3 and v4 installs read the sam
 
 | When (EST) | Commit | What |
 |---|---|---|
+| 2026-12-14 03:26 | code: v3-testing b9f8a2a, rust-test 12c1ca7; packs: main 511c497, rust-test edaec38 | **One-function data tables named from E-Sys Plus with value evidence** (Python and Rust together). realign names a one-function layout when every version of it shows a value the reference names (fields longer than one byte only, never SYSTEM names). Apply and the agent accept the name in a one-function group when the version at hand shows a named value. Checked against BMW's own names: 779 layouts, 0 wrong. Packs: +43 function, +1,051 value, +145 group names in 42 CAFD ids, nothing removed. Python and Rust give identical realign output (apart from Python's random value choice) and byte-identical definitions. |
 | 2026-12-14 02:29 | v3-testing 945b664, rust-test c5b213c | **Stale definitions fixed in both.** New `workspace\definitions_by_series.json` records, per main series, what its DB and its on-demand definitions were made with (launcher, definitions version, whether the FA->FP mapping existed). `needs_refresh()` also checks it. Cause: Apply names relabels only the configured series' DB while `definitions_made_with.json` covers the whole workspace, so a DB of another series could keep old names for good. `definitions_made_with.json` keeps its two keys (3.0.1 compares it as a whole). When a series' FA->FP mapping appears, `FP_<series>.xml` and its on-demand definitions are remade. The export re-exports every definition already in its folder. Python 120 tests, Rust 132 tests pass. |
 | 2026-12-14 02:02 | v3-testing 4fb2422, rust-test 26a2750 | `esys/decrypt.js` couldn't save `fafp_<series>.xml` in an install path containing a space (`StreamResult(File)` makes Xalan open a `file:` URI without decoding `%20`). Every launch spent ~19 s decrypting the mappings, and labels had no option codes. Now writes through a `FileOutputStream`. Not on `main` / `v2` yet. |
 | 2026-12-14 01:52 | main 0dde7d2 (+ bot 2dc50f5), rust-test 7b31b3a | Removed 16 leaked test-fixture rows from `definitions/untrimmed/transferred/raw/byindex/00002458.tsv.gz` (reference `116_064_000`: `A_FLAG`, `SPEED_MIN`, ...). No shipped name changed. |
@@ -35,9 +36,10 @@ but not on its value names (`next(iter(set))`, depends on `PYTHONHASHSEED`). Rus
 
 ## Open decisions
 
-- **One-function data tables** (`Lmm1_Data`, `LIC_*`, `CassDataArray*`). Realign often can't confirm these because
-  E-Sys Plus names none of the version's presets. Example: 000043AF 016_020_000 Lmm1 has 82 presets, all shown
-  unnamed. A safe rule needs evidence per version (see below), and has to land in Python and Rust together.
+- **One-function data tables**: done for fields longer than one byte whose versions all show a value the reference
+  names (see the status log). Still unnamed by design: tables where E-Sys Plus names none of the version's values,
+  e.g. 000043AF 016_020_000 Lmm1 (82 presets, all unnamed). Per-version evidence for flags and multi-value fields was
+  measured and is worse than realign (91% / 97% vs 99.66%), so it isn't used.
 - **Keep cheat-sheet comments when a transferred name replaces a placeholder** (8b4048f did this; reverted with H1 for
   parity). If wanted, change both implementations.
 - **Placeholders use legacy group names** when the group name only comes from the untrimmed packs (e.g.

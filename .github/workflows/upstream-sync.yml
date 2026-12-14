@@ -1,0 +1,106 @@
+# ECUX only: keep up with OpenCAFDMap (the project ECUX is based on). Every day, merge OpenCAFDMap's main into a
+# branch "upstream-sync", run the tests there and open (or update) a pull request into main, so every upstream change
+# is reviewed and tested before it lands. A merge conflict opens an issue instead, with the commands to resolve it.
+# Names and definitions don't wait for this: ECUX installs take them straight from OpenCAFDMap (ocm/brand.py).
+name: upstream sync
+on:
+  schedule:
+    - cron: "17 5 * * *"
+  workflow_dispatch:
+permissions:
+  contents: write
+  pull-requests: write
+  issues: write
+concurrency: upstream-sync
+jobs:
+  sync:
+    if: github.repository == 'renzorlive/ECUX'
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: bash
+    env:
+      GH_TOKEN: ${{ github.token }}
+      UPSTREAM: https://github.com/shamair28/OpenCAFDMap.git
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+          fetch-depth: 0
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: merge OpenCAFDMap main
+        id: merge
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git fetch --quiet "$UPSTREAM" main:refs/remotes/upstream/main
+          if git merge-base --is-ancestor upstream/main HEAD; then
+            echo "Already contains OpenCAFDMap $(git rev-parse --short upstream/main)."
+            echo "state=current" >> "$GITHUB_OUTPUT"; exit 0
+          fi
+          git checkout -B upstream-sync
+          if git merge --no-edit -m "Merge OpenCAFDMap main ($(git rev-parse --short upstream/main))" upstream/main; then
+            echo "state=merged" >> "$GITHUB_OUTPUT"
+          else
+            git diff --name-only --diff-filter=U > conflicts.txt
+            git merge --abort
+            echo "state=conflict" >> "$GITHUB_OUTPUT"
+          fi
+      - name: tests
+        id: tests
+        if: steps.merge.outputs.state == 'merged'
+        continue-on-error: true
+        run: |
+          python -W error::SyntaxWarning -m compileall -q ocm tests openlauncher.py
+          python -m unittest discover -s tests 2>&1 | tail -n 30 | tee tests.txt
+          exit "${PIPESTATUS[0]}"
+      - name: pull request
+        if: steps.merge.outputs.state == 'merged'
+        run: |
+          git push --force origin upstream-sync
+          up=$(git rev-parse --short upstream/main)
+          if [ "${{ steps.tests.outcome }}" = "success" ]; then result="Tests pass."; else result="**Tests fail**, see below and the workflow run."; fi
+          {
+            echo "Merges OpenCAFDMap's main ($up) into ECUX. $result"
+            echo
+            echo "New upstream commits:"
+            echo
+            git log --format='- %h %s' main..upstream/main | head -n 60
+            echo
+            echo '```'
+            cat tests.txt
+            echo '```'
+            echo
+            echo "Workflow run: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}"
+          } > body.md
+          num=$(gh pr list --head upstream-sync --base main --state open --json number --jq '.[0].number')
+          if [ -n "$num" ]; then
+            gh pr edit "$num" --title "Sync with OpenCAFDMap ($up)" --body-file body.md
+          else
+            gh pr create --head upstream-sync --base main --title "Sync with OpenCAFDMap ($up)" --body-file body.md
+          fi
+      - name: conflict issue
+        if: steps.merge.outputs.state == 'conflict'
+        run: |
+          up=$(git rev-parse --short upstream/main)
+          title="OpenCAFDMap ($up) doesn't merge cleanly"
+          if gh issue list --state open --search "in:title \"$title\"" --json number --jq '.[0].number' | grep -q .; then
+            echo "Issue already open."; exit 0
+          fi
+          {
+            echo "Merging OpenCAFDMap's main ($up) into ECUX's main conflicts in:"
+            echo
+            sed 's/^/- `/; s/$/`/' conflicts.txt
+            echo
+            echo "Resolve locally:"
+            echo
+            echo '```'
+            echo "git fetch upstream"
+            echo "git checkout main"
+            echo "git merge upstream/main"
+            echo "# fix the files above, then: git add ... && git commit && git push"
+            echo '```'
+          } > body.md
+          gh issue create --title "$title" --body-file body.md

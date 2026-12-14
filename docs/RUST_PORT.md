@@ -42,3 +42,9 @@ All JVM-side Nashorn scripts (`esys/*.js`) remain JavaScript. OpenLauncher passe
 ## Branch & Updater Notes
 
 - While under development on `rust-test`, the updater in `crates/ocm-core/src/updater.rs` is temporarily decoupled from `main` and `v3-testing` and linked solely to `rust-test` for source-checkout syncs, while the **OpenLauncher Updater** window lets you browse and download **Stable** or **Pre-Release** GitHub Releases directly.
+
+## Regression status
+
+The Rust build must produce byte-identical definitions to the Python launcher on `v3-testing`. Status log, findings,
+fixes (with commits) and open decisions: [RUST_PORT_REGRESSION.md](RUST_PORT_REGRESSION.md). Add an entry there when
+you change the definition build, the packs or the refresh stamps.

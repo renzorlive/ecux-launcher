@@ -81,6 +81,7 @@ It also includes a **BimmerCode Backup Editor**: edit parameters inside BimmerCo
 ## Requirements
 - Windows with **E-Sys** and its **psdzdata** (the psdzdata folder E-Sys is set up with)
 - **Python 3.10+** with tkinter (the python.org installer includes it). No extra packages needed; setup can install Python for you.
+- **E-Sys 26.x** (Java 15+) additionally needs the standalone Nashorn jars in `ocm\vendor\nashorn\`; see [E-Sys 26.x](#how-the-labels-get-into-esys-and-why-it-cant-conflict-with-other-launchers).
 
 ## Install
 1. On the [**Releases**](https://github.com/shamair28/OpenCAFDMap/releases/latest) page, download **`OpenLauncher-Setup.bat`** and double-click it. Windows may warn about a downloaded file: choose *More info* → *Run anyway* if you trust it.
@@ -140,16 +141,18 @@ The definitions version (`definitions.json`, e.g. `2026.11.09.1`) is bumped auto
 ## How the labels get into E-Sys (and why it can't conflict with other launchers)
 Open CAFD Map **only runs inside an E-Sys it starts itself**: OpenLauncher's **Start E-Sys** button, or `Start-ESys-OpenCAFDMap.bat`.
 
-- It starts a **new** E-Sys process from E-Sys's own JRE, classpath and VM options, read from your E-Sys version's own `E-Sys.bat` (only the classpath, working folder, `-X`/`-D` options and main class are taken; other additions such as `-javaagent` are left out). Java's built-in JavaScript runner is the entry point. [`esys/bootstrap.js`](esys/bootstrap.js) loads [`esys/agent.js`](esys/agent.js), then calls E-Sys's normal main class.
+- It starts a **new** E-Sys process from E-Sys's own JRE, classpath and VM options, read from your E-Sys version's own `E-Sys.bat` (only the classpath, working folder, `-X`/`-D` options, Java 9+ `--add-opens`/`--add-exports` and main class are taken; other additions such as `-javaagent` are left out). Java's built-in JavaScript runner is the entry point (or standalone Nashorn on Java 15+, below). [`esys/bootstrap.js`](esys/bootstrap.js) loads [`esys/agent.js`](esys/agent.js), then calls E-Sys's normal main class.
 - **Nothing is installed into E-Sys**: no edited `.bat`, jar, config file, `-javaagent` hook or environment variable. The E-Sys folder is only read. E-Sys started any other way (`E-Sys.exe`, `E-Sys.bat`, another launcher) never sees our code.
 - Both scripts **refuse to run** unless OpenLauncher's `-Docm.launcher=1` switch is present.
 - The agent only **renames tree nodes in memory** (group, function and value names). It never changes coding data, NCDs or anything E-Sys sends to the car. The only files it writes in E-Sys's data folder are the FA / SVT backups (below). If it fails to load, E-Sys starts normally without labels.
 - When you open a CAFD that has no definition file yet, the agent saves that CAFD as E-Sys loaded it to `workspace\runtime_cafd\` and runs [`ocm/runtime_defs.py`](ocm/runtime_defs.py) on it, the same labelling code as **Build definitions**. Everything stays on your machine. **Apply names** refreshes these definitions too.
 - The agent also adds an **OpenLauncher** section to E-Sys's left navigation bar ([`esys/tools.js`](esys/tools.js), below). It's only in E-Sys started by OpenLauncher.
 
-**E-Sys versions:** tested with E-Sys 25.10 (Java 11) and 3.35.3 (Java 8). E-Sys versions on Java 15 or newer can't be started this way (Java's JavaScript runner was removed) and OpenLauncher says so. Labels (including definitions built on demand) work on both: E-Sys 3.x keeps an open CAFD in its older CAF model, which the agent recognises separately, so 25.x is handled exactly as before. The OpenLauncher section (Compare NCD, Cheat Sheet) needs E-Sys 25.x's navigation bar.
+**E-Sys versions:** tested with E-Sys 25.10 (Java 11) and 3.35.3 (Java 8). Labels (including definitions built on demand) work on both: E-Sys 3.x keeps an open CAFD in its older CAF model, which the agent recognises separately, so 25.x is handled exactly as before. The OpenLauncher section (Compare NCD, Cheat Sheet) needs E-Sys 25.x's navigation bar.
 
-**Other E-Sys versions** (for example 22-24 or 26) are tried rather than blocked. Labels, Compare NCD, the Cheat Sheet window and the FA/SVT backup run wherever E-Sys has what they need, and switch themselves off (with a line in `agent.log`) where it doesn't. Only Cheat Sheet **Apply**, which edits through E-Sys's FDL Editor, is held back on versions OpenLauncher wasn't tested with: tick **Try anyway** in OpenLauncher to allow it there.
+**E-Sys 26.x (Java 15 or newer):** Java removed its JavaScript runner in Java 15, so these versions need a standalone one. Put `nashorn-core` and its ASM jars in `ocm\vendor\nashorn\` (the exact files and their licences are listed in [`ocm/vendor/nashorn/README.txt`](ocm/vendor/nashorn/README.txt)); OpenLauncher then starts E-Sys through `org.openjdk.nashorn.tools.Shell` and keeps the `--add-opens` its own `E-Sys.bat` passes. Without the jars it still refuses to start, with a message naming that folder. Verified on E-Sys 26.10.01 (Java 17): startup, labels and the OpenLauncher section work, and the FA/SVT backup is enabled there too (check `FABak`/`SVTBak` after your first read). The in-E-Sys tools are tried rather than guaranteed on 26.x, and Cheat Sheet **Apply** stays off until **Try anyway** is ticked. The jars are local, git-ignored and never used by an E-Sys started any other way.
+
+**Other E-Sys versions** (for example 22-24) are tried rather than blocked. Labels, Compare NCD, the Cheat Sheet window and the FA/SVT backup run wherever E-Sys has what they need, and switch themselves off (with a line in `agent.log`) where it doesn't. Only Cheat Sheet **Apply**, which edits through E-Sys's FDL Editor, is held back on versions OpenLauncher wasn't tested with: tick **Try anyway** in OpenLauncher to allow it there.
 
 **Logs** are in `workspace\logs\`: `esys.log` (E-Sys's own output for the latest start, previous one in `esys.prev.log`; attach it to bug reports), `agent.log` (labels and tools), `runtime_defs.log` and `decrypt.log`. If E-Sys fails while starting, it closes instead of leaving the splash screen up, and OpenLauncher shows the reason.
 
@@ -251,6 +254,7 @@ definitions.json           definitions version + checksums (bumped by GitHub; us
 data\                      FP criteria labels, SA option titles, ECU names, reference vehicles (contexts)
 esys\                      bootstrap.js + agent.js + tools.js + cheatsheet.js + backup.js (in E-Sys), decrypt.js (headless), test_agent.js
 ocm\                       Python tools: build_defdb, export_defs, rules, defdb, bc_tool, bc_gui, ...
+  vendor\nashorn\          optional standalone Nashorn jars for E-Sys on Java 15+ (git-ignored)
 docs\                      Backup Editor guide, examples
 assets\                    OpenLauncher icon (make_icon.py redraws it)
 installer\                 OpenLauncher-Setup.bat + release builder (used by the release workflow)

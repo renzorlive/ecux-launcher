@@ -23,16 +23,39 @@ var apply = System.getProperties().get("ocm.applyCaf");
 var src = String(arguments[1]);
 var ins = new java.io.FileInputStream(src);
 if (/\.gz$/i.test(src)) ins = new java.util.zip.GZIPInputStream(ins);
-var obj;
+var obj = null;
+// E-Sys 26.x's generated Caf1 classes don't unmarshal on their own any more (no root element); E-Sys's own
+// Caf1Logic loads a CAF XML the same way the GUI does.
 try {
-  var Caf1 = Java.type("com.bmw.esys.domain.jaxb.caf1.Caf1");                     // E-Sys 25.x
-  var ctx = javax.xml.bind.JAXBContext.newInstance(Java.to([Caf1.class], "java.lang.Class[]"));
-  obj = ctx.createUnmarshaller().unmarshal(new javax.xml.transform.stream.StreamSource(ins), Caf1.class).getValue();
-} catch (eNo25) {                                                                    // E-Sys 3.x (JAXB1 model)
-  obj = javax.xml.bind.JAXBContext.newInstance("com.bmw.esys.domain.base.caf").createUnmarshaller().unmarshal(ins);
+  var Caf1Logic = Java.type("com.bmw.esys.domain.caf.Caf1Logic");
+  var cafFile = new java.io.File(src);
+  if (/\.gz$/i.test(src)) {                         // Caf1Logic needs a file, so unpack .xml.gz to a temp file
+    cafFile = java.io.File.createTempFile("ocm_cafd", ".xml");
+    cafFile.deleteOnExit();
+    var gz = new java.util.zip.GZIPInputStream(new java.io.FileInputStream(src));
+    var out = new java.io.FileOutputStream(cafFile);
+    var buf = java.lang.reflect.Array.newInstance(java.lang.Byte.TYPE, 65536), n;
+    while ((n = gz.read(buf)) > 0) out.write(buf, 0, n);
+    gz.close();
+    out.close();
+  }
+  try { Java.type("com.bmw.esys.domain.psdz.PsdzConfiguration").getInstance().setPsdzRoot(); } catch (eRoot) {}
+  obj = new Caf1Logic().open(cafFile);
+  if (obj) err.println("CAF class " + obj.getClass().getName() + " (Caf1Logic)");
+} catch (eLogic) {
+  obj = null;
+}
+if (!obj) {
+  try {
+    var Caf1 = Java.type("com.bmw.esys.domain.jaxb.caf1.Caf1");                   // E-Sys 25.x
+    var ctx = javax.xml.bind.JAXBContext.newInstance(Java.to([Caf1.class], "java.lang.Class[]"));
+    obj = ctx.createUnmarshaller().unmarshal(new javax.xml.transform.stream.StreamSource(ins), Caf1.class).getValue();
+  } catch (eNo25) {                                                                    // E-Sys 3.x (JAXB1 model)
+    obj = javax.xml.bind.JAXBContext.newInstance("com.bmw.esys.domain.base.caf").createUnmarshaller().unmarshal(ins);
+  }
+  err.println("CAF class " + obj.getClass().getName());
 }
 ins.close();
-err.println("CAF class " + obj.getClass().getName());
 apply(obj);
 var exec = System.getProperties().get("ocm.runtimeExec");
 if (exec) {

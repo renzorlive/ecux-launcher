@@ -124,7 +124,24 @@
     legacyCafClass = java.lang.Class.forName(LEGACY_CAF);
     legacyInterpClass = java.lang.Class.forName("com.bmw.esys.domain.base.caf.TInterpretations");
   } catch (eNoLegacy) {}
+  // Rebuilds a TInterpretations node's value list after renaming. 26.x moved Fdl1TreeNode from gui.fdl to
+  // gui.fdl.model (same static method); with a stale list E-Sys can't draw or search the renamed value ([G012]).
+  var fdl1TreeNode = null;
+  ["com.bmw.esys.gui.fdl.Fdl1TreeNode", "com.bmw.esys.gui.fdl.model.Fdl1TreeNode"].forEach(function (n) {
+    if (fdl1TreeNode === null) { try { fdl1TreeNode = Java.type(n); } catch (eNoFdl) {} }
+  });
+  if (fdl1TreeNode === null && legacyCafClass === null) log("Fdl1TreeNode not found: renamed values may not show in E-Sys's value lists");
   function isLegacyCaf(obj) { return legacyCafClass !== null && obj !== null && legacyCafClass.isInstance(obj); }
+
+  // The JAXB API matching a model class: javax.xml.bind up to E-Sys 25.x, jakarta.xml.bind on 26.x, whose domain
+  // classes carry jakarta annotations (javax JAXB writes them empty: a CAF comes out as <data/>).
+  function jaxbFor(c) {
+    var anns = c.getAnnotations();
+    for (var i = 0; i < anns.length; i++) {
+      if (String(anns[i].annotationType().getName()).indexOf("jakarta.") === 0) return Packages.jakarta.xml.bind;
+    }
+    return Packages.javax.xml.bind;
+  }
 
   function saveCafXml(caf, file) {
     file.getParentFile().mkdirs();
@@ -136,9 +153,9 @@
         if (!legacyCtx) legacyCtx = javax.xml.bind.JAXBContext.newInstance("com.bmw.esys.domain.base.caf");
         legacyCtx.createMarshaller().marshal(caf, os);
       } else {
-        var cls = caf.getClass();
-        if (!jaxbCtx) jaxbCtx = javax.xml.bind.JAXBContext.newInstance(Java.to([cls], "java.lang.Class[]"));
-        jaxbCtx.createMarshaller().marshal(new javax.xml.bind.JAXBElement(new javax.xml.namespace.QName(CAF_NS, "caf"), cls, caf), os);
+        var cls = caf.getClass(), JB = jaxbFor(cls);
+        if (!jaxbCtx) jaxbCtx = JB.JAXBContext.newInstance(Java.to([cls], "java.lang.Class[]"));
+        jaxbCtx.createMarshaller().marshal(new JB.JAXBElement(new javax.xml.namespace.QName(CAF_NS, "caf"), cls, caf), os);
       }
     } finally { os.close(); }
     if (file.exists()) file["delete"]();
@@ -909,7 +926,7 @@
       var uo = (typeof node.getUserObjectNoWrapper === "function") ? node.getUserObjectNoWrapper() : null;
       if (uo && uo.getClass().getName() === "com.bmw.esys.domain.jaxb.caf1.TInterpretations") {
         if (node.getChildCount() > 0) {
-          com.bmw.esys.gui.fdl.Fdl1TreeNode.setInterpretationSelectionList(node.getChildAt(0));
+          fdl1TreeNode.setInterpretationSelectionList(node.getChildAt(0));
         }
       } else if (uo && legacyInterpClass !== null && legacyInterpClass.isInstance(uo) && node.getChildCount() > 0) {
         // E-Sys 3.x: the "Ausgelesen" (read) value's dropdown still lists the old value names after renaming,

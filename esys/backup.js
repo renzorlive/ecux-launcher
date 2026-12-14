@@ -16,7 +16,8 @@
 
   function cls(name) { try { return java.lang.Class.forName(name); } catch (e) { return null; } }
   var C = {
-    esys: cls("com.bmw.esys.gui.control.EsysController"),
+    // 26.x moved the singleton controller to guicontroller.EsysGUIController (still a static "instance" field)
+    esys: cls("com.bmw.esys.gui.control.EsysController") || cls("com.bmw.esys.gui.control.guicontroller.EsysGUIController"),
     tree: cls("com.bmw.esys.gui.AbstractTreeController"),
     svtCmp: cls("com.bmw.esys.gui.svt.SvtCompareController"),
     fal: cls("com.bmw.esys.domain.fa.FalLogic"),

@@ -34,6 +34,10 @@ NO_WINDOW = 0x08000000 if os.name == "nt" else 0
 # keep what was decrypted instead of failing the whole step.
 DECRYPT_SOME_FAILED = 3
 NASHORN_LAST = 14          # Java's JavaScript runner (Nashorn) was removed in Java 15
+# Java 15+ (E-Sys 26.x): standalone Nashorn takes its place. Put nashorn-core + its ASM jars in
+# ocm\vendor\nashorn\ and E-Sys starts through org.openjdk.nashorn.tools.Shell instead.
+NASHORN_VENDOR = os.path.join(HERE, "vendor", "nashorn")
+NASHORN_SHIM_MAIN = "org.openjdk.nashorn.tools.Shell"
 TESTED_ESYS = ("25.",)     # E-Sys versions the in-E-Sys tools were tested on (others: Cheat Sheet Apply needs "Try anyway")
 
 
@@ -102,22 +106,42 @@ def esys_version(esys_dir):
 
 
 def nashorn_options(esys_dir):
-    """-Dnashorn.args only where the JRE knows the flag (Java 11-14); Java 8 refuses to start with it."""
-    return ["-Dnashorn.args=--no-deprecation-warning"] if java_major(esys_dir) >= 11 else []
+    """-Dnashorn.args only where the JRE knows the flag (Java 11-14); Java 8 refuses to start with it, and
+    standalone Nashorn on Java 15+ doesn't need it."""
+    return ["-Dnashorn.args=--no-deprecation-warning"] if 11 <= java_major(esys_dir) <= NASHORN_LAST else []
+
+
+def nashorn_shim(esys_dir):
+    """Standalone Nashorn jars for a JRE that doesn't have it (Java 15+); [] when not needed or not installed."""
+    if java_major(esys_dir) <= NASHORN_LAST:
+        return []
+    try:
+        return sorted(os.path.join(NASHORN_VENDOR, f) for f in os.listdir(NASHORN_VENDOR) if f.endswith(".jar"))
+    except OSError:
+        return []
+
+
+def shell_main(esys_dir):
+    """Main class of Java's JavaScript runner: the JRE's own, or standalone Nashorn on Java 15+."""
+    return NASHORN_SHIM_MAIN if nashorn_shim(esys_dir) else "jdk.nashorn.tools.Shell"
 
 
 def check_java(esys_dir):
     j = java_major(esys_dir)
-    if j > NASHORN_LAST:
-        raise SystemExit(f"This E-Sys ({esys_version(esys_dir) or 'unknown version'}) uses Java {j}. OpenLauncher "
-                         f"starts E-Sys through Java's JavaScript runner, which only exists up to Java {NASHORN_LAST}, "
-                         "so this E-Sys version is not supported yet.")
+    if j > NASHORN_LAST and not nashorn_shim(esys_dir):
+        raise SystemExit(f"This E-Sys ({esys_version(esys_dir) or 'unknown version'}) uses Java {j}, which no longer "
+                         f"has Java's JavaScript runner (removed in Java 15). Put nashorn-core and its ASM jars in "
+                         f"{NASHORN_VENDOR} to start it anyway, or use an E-Sys version with Java {NASHORN_LAST} or "
+                         "older (25.10 and 3.35.3 are tested).")
     return j
 
 
 # ------------------------------------------------------------------ E-Sys.bat
 _VAR = re.compile(r"%([^%\s]+?)%")
-KEEP_PREFIXES = ("-X", "-D")                       # VM options taken from E-Sys.bat; everything else is dropped
+KEEP_PREFIXES = ("-X", "-D")                       # VM options taken from E-Sys.bat; other additions are dropped
+# Java 9+ options E-Sys itself needs (26.10: --add-opens java.base/java.lang=ALL-UNNAMED). Each takes a value,
+# either as the next token or after "=".
+KEEP_VALUE_OPTS = ("--add-opens", "--add-exports", "--add-modules", "--enable-native-access")
 
 
 def _expand(s, env, esys_dir):
@@ -129,9 +153,10 @@ def parse_bat(esys_dir):
     """Read the launch recipe from E-Sys's own E-Sys.bat: classpath, working folder, VM options, main class.
 
     Only a small, safe subset is interpreted: `set`, `cd`, the `findstr` property lookups and the line that
-    starts javaw. Anything else is ignored, and from the javaw line we keep only -X/-D VM options, the
-    classpath and the main class (no -javaagent or other launcher additions). Returns None if the bat is
-    missing or doesn't look like an E-Sys launcher."""
+    starts javaw. Anything else is ignored, and from the javaw line we keep only -X/-D VM options, Java 9+
+    module options (--add-opens, --add-exports, --add-modules, --enable-native-access), the classpath and
+    the main class (no -javaagent or other launcher additions). Returns None if the bat is missing or
+    doesn't look like an E-Sys launcher."""
     bat = os.path.join(esys_dir, "E-Sys.bat")
     if not os.path.exists(bat):
         return None
@@ -173,6 +198,16 @@ def parse_bat(esys_dir):
                     continue
                 if t.startswith("-splash:"):
                     pass                            # we show our own splash
+                elif t.startswith(KEEP_VALUE_OPTS):
+                    # keep module options as they are (slashes are part of module names), value joined with "="
+                    # so it stays one argument for the command line and the log
+                    if "=" in t:
+                        opts.append(t)
+                    elif k + 1 < len(rest) and not rest[k + 1].startswith("-"):
+                        k += 1
+                        opts.append(f"{t}={rest[k]}")
+                    else:
+                        opts.append(t)
                 elif t.startswith(KEEP_PREFIXES):
                     opts.append(t.replace("/", "\\"))
                 elif t.startswith("-"):
@@ -199,6 +234,8 @@ def builtin_spec(esys_dir):
             "-Dcom.sun.security.enableAIAcaIssuers=true",
             f"-DmaxHttpThroughput={props.get('HttpUpdate.MaxHttpThroughput', '10000000')}",
             "-Dsun.java2d.uiScale.enabled=true", f"-Dsun.java2d.uiScale={props.get('UI.Scale', 'auto')}"]
+    if java_major(esys_dir) >= 9:              # E-Sys itself needs this on Java 9+ (26.10's -D options can't express it)
+        opts.append("--add-opens=java.base/java.lang=ALL-UNNAMED")   # one token: run_script keeps it whole
     return {"source": "built-in (E-Sys 25.10 layout)", "classpath": builtin_classpath(esys_dir),
             "cwd": os.path.join(esys_dir, "lib", "environment"), "vm_options": opts, "main": MAIN_CLASS, "dropped": []}
 
@@ -380,8 +417,8 @@ def launch_command(cfg, spec=None):
     if option(cfg, "launch_labels") and option(cfg, "launch_on_demand"):   # CAFDs without a definition get one on demand
         props.append(f"-Docm.runtime={os.path.join(p.workspace, 'runtime_cafd', cfg['series'])}")
     return [javaw] + vm_options(cfg, spec) + props + [
-        "-cp", ";".join(spec["classpath"]), f"-splash:{splash_image()}",
-        "jdk.nashorn.tools.Shell", os.path.join(config.ESYS_SCRIPTS, "bootstrap.js")]
+        "-cp", ";".join(nashorn_shim(d) + spec["classpath"]), f"-splash:{splash_image()}",
+        shell_main(d), os.path.join(config.ESYS_SCRIPTS, "bootstrap.js")]
 
 
 def esys_log(cfg):
@@ -438,9 +475,9 @@ def run_script(script, args, cfg=None, log=None, on_line=None):
     check_java(d)
     spec = launch_spec(d)
     java = os.path.join(d, "jre", "bin", "java.exe")
-    dopts = [o for o in spec["vm_options"] if o.startswith("-D")]   # e.g. java.endorsed.dirs on E-Sys 3.x
-    cmd = [java, "-Xmx2048m"] + dopts + nashorn_options(d) + ["-cp", ";".join(spec["classpath"]),
-                                                               "jdk.nashorn.tools.Shell", script, "--"] + [str(a) for a in args]
+    dopts = [o for o in spec["vm_options"] if o.startswith("-D") or o.startswith(KEEP_VALUE_OPTS)]   # e.g. java.endorsed.dirs on E-Sys 3.x
+    cmd = [java, "-Xmx2048m"] + dopts + nashorn_options(d) + ["-cp", ";".join(nashorn_shim(d) + spec["classpath"]),
+                                                               shell_main(d), script, "--"] + [str(a) for a in args]
     lf = open(log, "a", encoding="utf-8") if log else None
     pr = subprocess.Popen(cmd, cwd=spec["cwd"], env=env_for(d), creationflags=NO_WINDOW,
                           stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE,

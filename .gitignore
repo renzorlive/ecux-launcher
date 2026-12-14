@@ -1,6 +1,8 @@
 # Everything built from your psdzdata or from your car stays local
 workspace/
 config.json
+# optional: standalone Nashorn jars for E-Sys on Java 15+ (see the README there)
+ocm/vendor/nashorn/*.jar
 
 # never commit these, even by accident
 *.sqlite

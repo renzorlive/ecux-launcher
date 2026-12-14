@@ -129,11 +129,13 @@ def _rounded_buttons(root, st, f):
         "Ghost.TButton": (C["card"], C["card"], C["card2"], C["border"], C["card"]),
         "Bg.TButton": (C["bg"], C["card2"], C["btn_hover"], C["border"], C["card"]),       # on the page itself
         "BgGhost.TButton": (C["bg"], C["bg"], C["card2"], C["border"], C["bg"]),
+        "BgAccent.TButton": (C["bg"], C["accent"], C["accent_hi"], C["accent_lo"], C["accent_lo"]),
         "Nav.TButton": (C["side"], C["side"], C["nav_hover"], C["nav_on"], C["side"]),     # sidebar: pills
         "NavOn.TButton": (C["side"], C["nav_on"], C["nav_on"], C["nav_on"], C["nav_on"]),
     }
     st.configure("Bg.TButton", foreground=C["text"], padding=(12, 6))
     st.configure("BgGhost.TButton", foreground=C["muted"], padding=(10, 5))
+    st.configure("BgAccent.TButton", foreground="#ffffff", font=f["bold"], padding=(14, 7))
     st.map("BgGhost.TButton", foreground=[("active", C["text"]), ("disabled", C["faint"])])
     for style, (on, normal, hover, pressed, disabled) in specs.items():
         imgs = [_rounded(root, c, on, r) for c in (normal, hover, pressed, disabled)]

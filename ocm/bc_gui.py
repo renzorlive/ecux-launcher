@@ -182,6 +182,9 @@ class App(tk.Tk):
         pan.add(rf, weight=2)
         self.pan = pan
         self.after(150, self._place_sashes)
+        brand = sys.modules.get("brand") or __import__("brand")
+        if getattr(brand, "BC_STYLE", None):         # a product's own look (ECUX: ocm/ecux_bc.py)
+            __import__(brand.BC_STYLE).restyle(self)
 
     def _place_sashes(self):
         """Start with a roomy details/staging pane (~600 px) instead of an equal-weight split."""

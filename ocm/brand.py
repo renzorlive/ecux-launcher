@@ -32,3 +32,5 @@ THEME = {
 }
 RADIUS = 12                         # card corners
 HOME = "ecux_home"                  # ECUX's own Home page (ocm/ecux_home.py)
+SETTINGS = "ecux_settings"          # ECUX's own Settings page (ocm/ecux_settings.py)
+BC_STYLE = "ecux_bc"                # ECUX look for the Backup Editor (ocm/ecux_bc.py)

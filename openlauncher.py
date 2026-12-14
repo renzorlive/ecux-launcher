@@ -145,6 +145,9 @@ class OpenLauncher(tk.Tk):
         ttk.Label(foot, text=f"{product.APP_NAME} is free. If you paid for it, ask for a refund and download the "
                              "verified release from GitHub.", style="SideNote.TLabel", wraplength=196,
                   justify="left").pack(anchor="w")
+        if getattr(product, "SETTINGS", None):       # a product's Settings has the links (ECUX: Settings > About)
+            for w in foot.winfo_children()[2:]:
+                w.destroy()
         tk.Frame(self, bg=C["border"], width=1).pack(side="left", fill="y")
 
         # main area ---------------------------------------------------------------
@@ -359,6 +362,8 @@ class OpenLauncher(tk.Tk):
         self.btn_esys.configure(text="▶  Start E-Sys (clean boot)" if clean else "▶  Start E-Sys")
 
     def _build_settings(self, page):
+        if getattr(product, "SETTINGS", None):      # a product's own Settings (ECUX: ocm/ecux_settings.py)
+            return __import__(product.SETTINGS).build(self, page, FIELDS, series_label, CHASSIS_TARGET, explain)
         s = ui.card(page, padding=(22, 18))
         s.outer.pack(fill="x")
         ttk.Label(s, text="Paths", style="CardH.TLabel").grid(row=0, column=0, columnspan=3, sticky="w", pady=(0, 10))

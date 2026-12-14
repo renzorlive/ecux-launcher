@@ -31,3 +31,4 @@ THEME = {
     "chk_border": "#3b4760", "chk_dis_border": "#2a3346", "chk_on_dis": "#1f335c", "accent_dis_fg": "#a9c1ee",
 }
 RADIUS = 12                         # card corners
+HOME = "ecux_home"                  # ECUX's own Home page (ocm/ecux_home.py)

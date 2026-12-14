@@ -179,6 +179,8 @@ class OpenLauncher(tk.Tk):
         self.page_sub.set(sub)
 
     def _build_home(self, page):
+        if getattr(product, "HOME", None):          # a product's own Home (ECUX: ocm/ecux_home.py)
+            return __import__(product.HOME).build(self, page)
         # hero: start E-Sys -------------------------------------------------------
         hero = ui.card(page, padding=(22, 18))
         hero.outer.pack(fill="x")

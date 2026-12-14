@@ -21,16 +21,26 @@ C = {
     "warn": "#f0a33a",
     "bad": "#ef4b56",
     "log": "#0e0e10",
+    "nav_hover": "#17171b", "nav_on": "#1d1d22", "btn_hover": "#2e2e35",
+    "chk_border": "#4a4a54", "chk_dis_border": "#33333a", "chk_on_dis": "#5a2a2f", "accent_dis_fg": "#d8b4b7",
 }
+try:                                      # a product built on OpenCAFDMap can bring its own colours (ocm/brand.py)
+    import brand as _brand
+    C.update(getattr(_brand, "THEME", {}))
+    RADIUS = getattr(_brand, "RADIUS", 0)
+except ImportError:
+    RADIUS = 0
 
 
 def fonts(root):
-    fam = "Segoe UI" if "Segoe UI" in tkfont.families(root) else "TkDefaultFont"
+    fams = tkfont.families(root)
+    fam = "Segoe UI" if "Segoe UI" in fams else "TkDefaultFont"
+    semi = "Segoe UI Semibold" if "Segoe UI Semibold" in fams else fam
     mono = next((m for m in ("Cascadia Mono", "Consolas", "Courier New") if m in tkfont.families(root)), "TkFixedFont")
     return {
-        "body": (fam, 10), "small": (fam, 9), "bold": (fam, 10, "bold"), "title": (fam, 18, "bold"),
-        "h2": (fam, 12, "bold"), "stat": (fam, 15, "bold"), "big": (fam, 13, "bold"), "mono": (mono, 9),
-        "brand": (fam, 14, "bold"),
+        "body": (fam, 10), "small": (fam, 9), "bold": (semi, 10), "title": (semi, 20),
+        "h2": (semi, 12), "stat": (semi, 16), "big": (semi, 13), "mono": (mono, 9),
+        "brand": (semi, 14),
     }
 
 
@@ -45,6 +55,10 @@ def dark_titlebar(win):
         for attr in (20, 19):   # DWMWA_USE_IMMERSIVE_DARK_MODE (20; 19 on early Windows 10 builds)
             if ctypes.windll.dwmapi.DwmSetWindowAttribute(hwnd, attr, ctypes.byref(on), ctypes.sizeof(on)) == 0:
                 break
+        if RADIUS:              # Windows 11: title bar in the window's own colour (DWMWA_CAPTION_COLOR, 0x00BBGGRR)
+            r, g, b = (int(C["side"][i:i + 2], 16) for i in (1, 3, 5))
+            col = ctypes.c_int(r | g << 8 | b << 16)
+            ctypes.windll.dwmapi.DwmSetWindowAttribute(hwnd, 35, ctypes.byref(col), ctypes.sizeof(col))
     except Exception:  # noqa: BLE001 - purely cosmetic
         pass
 
@@ -66,13 +80,69 @@ def _checkbox_images(root):
                     img.put(tick, to=(x + dx, y + dy))
         return img
     imgs = {
-        "off": box(C["card2"], "#4a4a54"),
+        "off": box(C["card2"], C["chk_border"]),
         "on": box(C["accent"], C["accent"], "#ffffff"),
-        "off_dis": box(C["card"], "#33333a"),
-        "on_dis": box("#5a2a2f", "#5a2a2f", "#9b9ba7"),
+        "off_dis": box(C["card"], C["chk_dis_border"]),
+        "on_dis": box(C["chk_on_dis"], C["chk_on_dis"], C["muted"]),
     }
     root._ocm_checkbox_imgs = imgs        # keep references
     return imgs
+
+
+def _rgb(h):
+    return tuple(int(h[i:i + 2], 16) for i in (1, 3, 5))
+
+
+def _rounded(root, fill, bg, r):
+    """A (2r+2)-px square PhotoImage: a rounded rectangle in `fill` on `bg`, edges anti-aliased by hand (no image
+    library). Used as a 9-slice ttk element: the corners stay, the middle stretches."""
+    n = 2 * r + 2
+    img = tk.PhotoImage(master=root, width=n, height=n)
+    f, b = _rgb(fill), _rgb(bg)
+    rows = []
+    for y in range(n):
+        row = []
+        for x in range(n):
+            # coverage of this pixel by the rounded rectangle, 4x4 supersampled
+            hit = 0
+            for sy in range(4):
+                for sx in range(4):
+                    px, py = x + (sx + 0.5) / 4, y + (sy + 0.5) / 4
+                    cx = r if px < r else (n - r if px > n - r else px)
+                    cy = r if py < r else (n - r if py > n - r else py)
+                    hit += (px - cx) ** 2 + (py - cy) ** 2 <= r * r
+            a = hit / 16
+            row.append("#%02x%02x%02x" % tuple(round(bb + (ff - bb) * a) for ff, bb in zip(f, b)))
+        rows.append("{" + " ".join(row) + "}")
+    img.put(" ".join(rows))
+    return img
+
+
+def _rounded_buttons(root, st, f):
+    """Rounded buttons (when the theme has a RADIUS): each style gets an image element per state."""
+    r = 7
+    keep = root.__dict__.setdefault("_ocm_button_imgs", [])
+    specs = {   # style: (on, normal, hover, pressed, disabled)
+        "TButton": (C["card"], C["card2"], C["btn_hover"], C["border"], C["card"]),
+        "Accent.TButton": (C["card"], C["accent"], C["accent_hi"], C["accent_lo"], C["accent_lo"]),
+        "Hero.TButton": (C["card"], C["accent"], C["accent_hi"], C["accent_lo"], C["accent_lo"]),
+        "Ghost.TButton": (C["card"], C["card"], C["card2"], C["border"], C["card"]),
+        "Nav.TButton": (C["side"], C["side"], C["nav_hover"], C["nav_on"], C["side"]),     # sidebar: pills
+        "NavOn.TButton": (C["side"], C["nav_on"], C["nav_on"], C["nav_on"], C["nav_on"]),
+    }
+    for style, (on, normal, hover, pressed, disabled) in specs.items():
+        imgs = [_rounded(root, c, on, r) for c in (normal, hover, pressed, disabled)]
+        keep.extend(imgs)
+        el = f"ecux.{style}.border"
+        try:
+            st.element_create(el, "image", imgs[0], ("disabled", imgs[3]), ("pressed", imgs[2]), ("active", imgs[1]),
+                              border=r + 1, padding=2, sticky="nsew")
+        except tk.TclError:
+            continue                           # second window: already there
+        st.layout(style, [(el, {"sticky": "nswe", "children": [
+            ("Button.padding", {"sticky": "nswe", "children": [("Button.label", {"sticky": "nswe"})]})]})])
+        st.map(style, background=[("disabled", disabled), ("pressed", pressed), ("active", hover)])
+        st.configure(style, background=normal)
 
 
 def apply(root):
@@ -108,21 +178,21 @@ def apply(root):
     # buttons
     st.configure("TButton", background=C["card2"], foreground=C["text"], borderwidth=0, focusthickness=0,
                  padding=(12, 6), relief="flat")
-    st.map("TButton", background=[("disabled", C["card"]), ("pressed", C["border"]), ("active", "#2e2e35")],
+    st.map("TButton", background=[("disabled", C["card"]), ("pressed", C["border"]), ("active", C["btn_hover"])],
            foreground=[("disabled", C["faint"])])
     for name, fnt, pad in (("Accent.TButton", f["bold"], (16, 8)), ("Hero.TButton", f["big"], (26, 14))):
         st.configure(name, background=C["accent"], foreground="#ffffff", font=fnt, padding=pad)
         st.map(name, background=[("disabled", C["accent_lo"]), ("pressed", C["accent_lo"]),
-                                 ("active", C["accent_hi"])], foreground=[("disabled", "#d8b4b7")])
+                                 ("active", C["accent_hi"])], foreground=[("disabled", C["accent_dis_fg"])])
     st.configure("Ghost.TButton", background=C["card"], foreground=C["muted"], padding=(10, 5))
     st.map("Ghost.TButton", background=[("active", C["card2"]), ("pressed", C["border"])],
            foreground=[("active", C["text"]), ("disabled", C["faint"])])
     st.configure("Nav.TButton", background=C["side"], foreground=C["muted"], anchor="w", padding=(18, 9),
                  font=f["body"])
-    st.map("Nav.TButton", background=[("active", "#17171b")], foreground=[("active", C["text"])])
-    st.configure("NavOn.TButton", background="#1d1d22", foreground=C["text"], anchor="w", padding=(18, 9),
-                 font=f["bold"])
-    st.map("NavOn.TButton", background=[("active", "#1d1d22")])
+    st.map("Nav.TButton", background=[("active", C["nav_hover"])], foreground=[("active", C["text"])])
+    st.configure("NavOn.TButton", background=C["nav_on"], foreground=C["accent_hi"] if RADIUS else C["text"],
+                 anchor="w", padding=(18, 9), font=f["bold"])
+    st.map("NavOn.TButton", background=[("active", C["nav_on"])])
     # inputs
     st.configure("TEntry", fieldbackground=C["card2"], foreground=C["text"], bordercolor=C["border"],
                  lightcolor=C["card2"], darkcolor=C["card2"], padding=(6, 5))
@@ -156,12 +226,22 @@ def apply(root):
         st.configure(f"{o}.TScrollbar", background=C["card2"], troughcolor=C["log"], bordercolor=C["log"],
                      arrowcolor=C["muted"], lightcolor=C["card2"], darkcolor=C["card2"], gripcount=0)
         st.map(f"{o}.TScrollbar", background=[("active", C["border"])])
+    if RADIUS:
+        _rounded_buttons(root, st, f)
+        for o, side in (("Vertical", "ns"), ("Horizontal", "ew")):     # thin, no arrow buttons
+            st.layout(f"{o}.TScrollbar", [(f"{o}.Scrollbar.trough", {"sticky": side, "children": [
+                (f"{o}.Scrollbar.thumb", {"expand": 1, "sticky": "nswe"})]})])
+            st.configure(f"{o}.TScrollbar", arrowsize=9, gripcount=0, troughcolor=C["bg"], bordercolor=C["bg"],
+                         background=C["border"], lightcolor=C["border"], darkcolor=C["border"])
+            st.map(f"{o}.TScrollbar", background=[("active", C["faint"])], lightcolor=[("active", C["faint"])],
+                   darkcolor=[("active", C["faint"])])
     st.configure("Busy.Horizontal.TProgressbar", background=C["accent"], troughcolor=C["bg"], bordercolor=C["bg"],
                  lightcolor=C["accent"], darkcolor=C["accent"], thickness=3)
     return f
 
 
 _SCROLLERS = []   # (canvas, inner) of every scrollable page, for the mouse wheel
+_LAYOUTS = []     # their layout functions: a rounded card that grows later re-runs them
 
 
 def _wheel(event):
@@ -201,6 +281,7 @@ def scrollable(parent):
 
     canvas.bind("<Configure>", layout)
     inner.bind("<Configure>", layout)
+    _LAYOUTS.append(layout)
     if not _SCROLLERS:
         root = parent.winfo_toplevel()
         root.bind_all("<MouseWheel>", _wheel, add="+")
@@ -211,10 +292,59 @@ def scrollable(parent):
     return inner
 
 
+def _round_rect(cv, x0, y0, x1, y1, r, **kw):
+    pts = [x0 + r, y0, x1 - r, y0, x1, y0, x1, y0 + r, x1, y1 - r, x1, y1, x1 - r, y1, x0 + r, y1, x0, y1,
+           x0, y1 - r, x0, y0 + r, x0, y0]
+    return cv.create_polygon(pts, smooth=True, splinesteps=24, **kw)
+
+
 def card(parent, padding=16):
-    """A flat card: a 1-px border around a padded surface. Returns the inner frame."""
-    outer = tk.Frame(parent, bg=C["border"], highlightthickness=0, bd=0)
+    """A flat card: a 1-px border around a padded surface (rounded when the theme has a RADIUS). Returns the inner
+    frame; place `inner.outer`."""
+    if not RADIUS:
+        outer = tk.Frame(parent, bg=C["border"], highlightthickness=0, bd=0)
+        inner = ttk.Frame(outer, style="Card.TFrame", padding=padding)
+        inner.pack(fill="both", expand=True, padx=1, pady=1)
+        inner.outer = outer
+        return inner
+    # a canvas draws the rounded surface; the content sits inside it, clear of the corners
+    bg = parent.cget("background") if isinstance(parent, tk.Frame) else C["bg"]
+    try:
+        bg = ttk.Style(parent).lookup(parent.cget("style") or "TFrame", "background") or bg
+    except (tk.TclError, AttributeError):
+        pass
+    outer = tk.Canvas(parent, bg=bg, highlightthickness=0, bd=0, height=1)
+    inset = max(4, RADIUS // 3)
     inner = ttk.Frame(outer, style="Card.TFrame", padding=padding)
-    inner.pack(fill="both", expand=True, padx=1, pady=1)
+    win = outer.create_window(inset, inset, window=inner, anchor="nw")
+    state = {"w": 0, "h": 0}
+
+    def redraw():
+        w, h = outer.winfo_width(), outer.winfo_height()
+        if w < 4 or h < 4 or (w, h) == (state["w"], state["h"]):
+            return
+        state["w"], state["h"] = w, h
+        outer.delete("bg")
+        _round_rect(outer, 0, 0, w - 1, h - 1, RADIUS, fill=C["border"], outline="", tags="bg")
+        _round_rect(outer, 1, 1, w - 2, h - 2, RADIUS - 1, fill=C["card"], outline="", tags="bg")
+        outer.tag_lower("bg")
+
+    def on_outer(e):
+        outer.itemconfigure(win, width=max(e.width - 2 * inset, 1))      # height: the content's own
+        redraw()
+
+    def on_inner(_):
+        want_h = inner.winfo_reqheight() + 2 * inset
+        want_w = inner.winfo_reqwidth() + 2 * inset
+        if int(outer.cget("height")) != want_h or int(outer.cget("width")) != want_w:
+            outer.configure(height=want_h, width=want_w)
+            for lay in _LAYOUTS:              # the page around it may now need (or not need) its scroll bar
+                outer.after_idle(lay)
+
+    outer.bind("<Configure>", on_outer)
+    inner.bind("<Configure>", on_inner, add="+")
+    # first size: the content isn't mapped yet (so gets no Configure) and its children may still be laying out
+    for ms in (0, 50, 200, 600):
+        outer.after(ms, on_inner, None)
     inner.outer = outer
     return inner

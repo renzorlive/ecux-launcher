@@ -32,7 +32,7 @@ FIELDS = [  # key, label, kind, help
      "don't depend on it. Not the E-Sys target: see the lookup below"),
     ("context", "Reference vehicle", "context", "shortens value labels to what matters for this vehicle class"),
     ("esys_ui_scale", "E-Sys UI scale", "uiscale", "try 1 if E-Sys's window gets drawn over itself on a scaled display"),
-    ("esys_language", "E-Sys language", "esyslang", "E-Sys's menus and messages, for E-Sys started by OpenLauncher"),
+    ("esys_language", "E-Sys language", "esyslang", f"E-Sys's menus and messages, for E-Sys started by {product.APP_NAME}"),
     ("workspace", "Workspace", "dir", "DB, decrypted cache, definitions, logs (never committed)"),
     ("bimmercode_backups_dir", "BimmerCode backups", "dir", "optional: folder with your .cod (iOS) or .dat (Android) backups"),
     ("cheat_sheets_dir", "Cheat sheets", "dir", "optional: FDL cheat-sheet XMLs (imported locally only)"),
@@ -62,7 +62,7 @@ def series_code(text):
 PAGES = {  # key: (nav button, title, subtitle)
     "home": ("⌂   Home", "Home", "Start E-Sys, build definitions, stay up to date"),
     "settings": ("⚙   Settings", "Settings", "Paths and options, saved to config.json"),
-    "activity": ("≡   Activity", "Activity", "Everything OpenLauncher did this session"),
+    "activity": ("≡   Activity", "Activity", f"Everything {product.APP_NAME} did this session"),
 }
 VERSION = "v" + config.app_version() if config.app_version() else ""   # '' for a source checkout
 pythonw = esys.pythonw
@@ -101,7 +101,7 @@ class OpenLauncher(tk.Tk):
         brand = ttk.Frame(side, style="Side.TFrame", padding=(18, 22, 18, 18))
         brand.pack(fill="x")
         try:
-            small = os.path.join(ROOT, "assets", "openlauncher-40.png")     # pre-scaled, anti-aliased
+            small = os.path.join(ROOT, "assets", f"{getattr(product, 'ICON', 'openlauncher')}-40.png")   # pre-scaled
             self._logo = tk.PhotoImage(file=small) if os.path.exists(small) else tk.PhotoImage(file=appicon.PNG).subsample(8)
             tk.Label(brand, image=self._logo, bg=C["side"], bd=0).pack(side="left", padx=(0, 10))
         except tk.TclError:
@@ -140,8 +140,8 @@ class OpenLauncher(tk.Tk):
                 w.bind("<Leave>", lambda e: lt.configure(style="SideLink.TLabel"))
 
         side_link("github-16.png", updater.UPDATE_REPO, f"https://github.com/{updater.UPDATE_REPO}", (6, 4))
-        side_link("github-16.png", f"{product.UPSTREAM_NAME} (names, definitions)", product.UPSTREAM_URL, (0, 4))
-        side_link("kofi-16.png", f"Support {product.UPSTREAM_NAME} on Ko-fi", "https://ko-fi.com/shamair", (0, 10))
+        side_link("github-16.png", product.UPSTREAM_NAME, product.UPSTREAM_URL, (0, 4))
+        side_link("kofi-16.png", "Support on Ko-fi", "https://ko-fi.com/shamair", (0, 10))
         ttk.Label(foot, text=f"{product.APP_NAME} is free. If you paid for it, ask for a refund and download the "
                              "verified release from GitHub.", style="SideNote.TLabel", wraplength=196,
                   justify="left").pack(anchor="w")
@@ -269,7 +269,7 @@ class OpenLauncher(tk.Tk):
             note = "You're on the v3 preview"
         else:
             self.btn_stable = ttk.Button(sr, text="Try the preview", style="Ghost.TButton", command=self.try_preview)
-            note = "Test the next v3 version early; Back to stable returns any time"
+            note = "Early access; Back to stable any time"
         self.btn_stable.pack(side="left")
         ttk.Label(sr, text=note, style="CardMuted.TLabel").pack(side="left", padx=10)
         self.set_launcher_state("check")

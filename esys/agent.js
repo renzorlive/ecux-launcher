@@ -996,7 +996,7 @@
   // Launch options (OpenLauncher > Launch options): -Docm.feature.<name>=0 switches a feature off. Default: on.
   function feature(name) { return String(System.getProperty("ocm.feature." + name, "1")) !== "0"; }
   var LABELS = feature("labels");
-  var off = ["labels", "tools", "backup"].filter(function (n) { return !feature(n); });
+  var off = ["labels", "tools", "backup", "connect"].filter(function (n) { return !feature(n); });
   if (off.length) log("Launch options: off for this session: " + off.join(", "));
 
   // OpenLauncher section in E-Sys's navigation bar (esys/tools.js). Optional: any problem only disables the tools.
@@ -1029,8 +1029,27 @@
     log("FA/SVT backup not loaded: " + eBackup);
   }
 
+  // Connection dialog: target preselected from the VIN (esys/connect.js). Optional like the tools.
+  var connect = null;
+  try {
+    var connectFile = new File(SCRIPT_FILE.getParentFile(), "connect.js");
+    if (connectFile.exists() && feature("connect")) {
+      connect = load(connectFile.getPath())({
+        log: log, tables: new File(SCRIPT_FILE.getParentFile().getParentFile(), "data").getPath()
+      });
+    }
+  } catch (eConnect) {
+    log("Connection target auto-detect not loaded: " + eConnect);
+  }
+
   var tickFn = new java.lang.Runnable({
     run: function() {
+      try {
+        if (connect) connect.tick();
+      } catch (eC) {
+        log("Connection target auto-detect error: " + eC);
+        connect = null;
+      }
       try {
         if (tools) tools.tick();
       } catch (eT) {

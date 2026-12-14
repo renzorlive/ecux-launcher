@@ -1004,7 +1004,8 @@
     var backupFile = new File(SCRIPT_FILE.getParentFile(), "backup.js");
     if (backupFile.exists() && feature("backup")) {
       backup = load(backupFile.getPath())({
-        log: log, dataDir: System.getProperty("ocm.datadir") ? String(System.getProperty("ocm.datadir")) : null
+        log: log, dataDir: System.getProperty("ocm.datadir") ? String(System.getProperty("ocm.datadir")) : null,
+        tables: new File(SCRIPT_FILE.getParentFile().getParentFile(), "data").getPath()   // Open CAFD Map's data (FA tables)
       });
     }
   } catch (eBackup) {

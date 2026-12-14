@@ -1,13 +1,17 @@
-// FA / SVT auto-backup: every FA or SVT that E-Sys reads from the vehicle is saved as a copy in E-Sys's data folder
-// (Path.Home, e.g. H:\Data):  FA\FABak\<series>_<last 7 of VIN>.xml  and  SVT\SVTBak\<series>_<last 7 of VIN>.xml
-// (E-Sys's own faList / svt XML; the same naming other tools use). If a backup with different content already exists,
-// it is kept as <name>_<yyyyMMdd-HHmmss>.xml first. Loaded by agent.js, only in an E-Sys started by OpenLauncher.
+// FA / SVT auto-backup: every FA or SVT that E-Sys reads from the vehicle, and every SVT target (SOLL) it calculates,
+// is saved as a copy in E-Sys's data folder (Path.Home, e.g. H:\Data), named after the car:
+//   FA\FABak\<series>_<VIN>_FA.xml,  SVT\SVTBak\<series>_<VIN>_SVT_IST.xml,  SVT\SVTBak\<series>_<VIN>_SVT_SOLL.xml
+// (E-Sys's own faList / svt XML). If a backup with different content already exists, it is kept as
+// <name>_<yyyyMMdd-HHmmss>.xml first. Save / Save As of an FA or SVT that has no file yet also suggests that name in
+// E-Sys's file dialog. An FA whose Name and Kommentar are empty gets them filled with the car (model, VIN, details from
+// Open CAFD Map's type key table) so the FA tree shows which car it is; this changes only E-Sys's FA list entry, not the
+// vehicle order sent to the car. Loaded by agent.js, only in an E-Sys started by OpenLauncher.
 //
 // How it works: E-Sys keeps an FA or SVT document in a logic object (FalLogic / SvtLogic) that fires a PropertyChange
 // when the document is replaced. We listen to that; when it fires, the matching file handling tells whether the new
 // document came from a file (skipped) or was read from the vehicle (backed up). Nothing in E-Sys is modified.
-// Watched: FA and SVT editors (any module), and the Coding module's "SVT Actual". The calculated SVT target isn't read
-// from the vehicle and isn't backed up.
+// Watched: FA and SVT editors (any module), and the Coding module's "SVT Actual" (IST) and "SVT Target" (SOLL, backed up
+// when E-Sys calculates it).
 (function (api) {
   var System = java.lang.System;
   var File = java.io.File;
@@ -16,12 +20,14 @@
 
   function cls(name) { try { return java.lang.Class.forName(name); } catch (e) { return null; } }
   var C = {
-    esys: cls("com.bmw.esys.gui.control.EsysController"),
+    // 26.x moved the singleton controller to guicontroller.EsysGUIController (still a static "instance" field)
+    esys: cls("com.bmw.esys.gui.control.EsysController") || cls("com.bmw.esys.gui.control.guicontroller.EsysGUIController"),
     tree: cls("com.bmw.esys.gui.AbstractTreeController"),
     svtCmp: cls("com.bmw.esys.gui.svt.SvtCompareController"),
     fal: cls("com.bmw.esys.domain.fa.FalLogic"),
     svt: cls("com.bmw.esys.domain.svt.SvtLogic"),
-    fh: cls("com.bmw.esys.gui.DefaultFileHandlingController")
+    fh: cls("com.bmw.esys.gui.DefaultFileHandlingController"),
+    fhs: cls("com.bmw.esys.gui.FileHandlingSupport")          // file menu / toolbar of a document (Save, Save As)
   };
   // Tested on E-Sys 25.x. Other versions are tried too (soft gate): it only reads E-Sys's documents and writes copies,
   // and it switches itself off if the classes it needs aren't there.
@@ -53,6 +59,12 @@
   // logic -> its file handling, refreshed by every scan (listeners only report the logic, so reloads can't go stale)
   var fhOf = props.get("ocm.backupFh");
   if (!fhOf) { fhOf = java.util.Collections.synchronizedMap(new java.util.WeakHashMap()); props.put("ocm.backupFh", fhOf); }
+  // SVT logic -> "IST" (actual, read from the vehicle) or "SOLL" (target, calculated)
+  var roleOf = props.get("ocm.backupRole");
+  if (!roleOf) { roleOf = java.util.Collections.synchronizedMap(new java.util.WeakHashMap()); props.put("ocm.backupRole", roleOf); }
+  // SVT target logic -> the document last backed up: a calculation makes a new document, edits change it in place
+  var lastSoll = props.get("ocm.backupSoll");
+  if (!lastSoll) { lastSoll = java.util.Collections.synchronizedMap(new java.util.WeakHashMap()); props.put("ocm.backupSoll", lastSoll); }
 
   function kindOf(logic) { return C.fal.isInstance(logic) ? "FA" : C.svt.isInstance(logic) ? "SVT" : null; }
 
@@ -74,11 +86,13 @@
       seen.put(o, true);
       if (C.svtCmp && C.svtCmp.isInstance(o)) {
         out.push({ logic: getField(o, C.svtCmp, "logicSvtActual"), fh: getField(o, C.svtCmp, "fileHandlingActual"),
-                   where: "SVT Actual" });
+                   where: "SVT Actual", role: "IST" });
+        out.push({ logic: getField(o, C.svtCmp, "logicSvtTarget"), fh: getField(o, C.svtCmp, "fileHandlingTarget"),
+                   where: "SVT Target", role: "SOLL" });
       } else if (C.tree.isInstance(o)) {
         var lg = null;
         try { lg = o.getLogic(); } catch (eL) {}
-        if (lg && kindOf(lg)) out.push({ logic: lg, fh: getField(o, C.tree, "fileHandling"), where: o.getClass().getSimpleName() });
+        if (lg && kindOf(lg)) out.push({ logic: lg, fh: getField(o, C.tree, "fileHandling"), where: o.getClass().getSimpleName(), ctl: o });
       }
       if (e.d >= 3) continue;
       var c = o.getClass();
@@ -99,14 +113,17 @@
   }
 
   var faLogics = [];   // FA logics seen, for the VIN of an SVT (an SVT doesn't carry one)
+  var lastTargets = [];  // from the last scan: tree controllers showing a logic
 
   function hook() {
     var ts = targets();
+    lastTargets = ts;
     faLogics = ts.filter(function (t) { return t.logic && C.fal.isInstance(t.logic); }).map(function (t) { return t.logic; });
     for (var i = 0; i < ts.length; i++) {
       var t = ts[i];
       if (!t.logic || !t.fh || !kindOf(t.logic)) continue;
       fhOf.put(t.logic, t.fh);
+      if (kindOf(t.logic) === "SVT" && (t.role || !roleOf.containsKey(t.logic))) roleOf.put(t.logic, t.role || "IST");
       if (hooked.containsKey(t.logic)) continue;
       hooked.put(t.logic, true);
       (function (lg) {
@@ -117,7 +134,7 @@
           }
         }));
       })(t.logic);
-      log("FA/SVT backup: watching " + kindOf(t.logic) + " (" + t.where + ")");
+      log("FA/SVT backup: watching " + kindOf(t.logic) + (t.role ? " " + t.role : "") + " (" + t.where + ")");
     }
   }
 
@@ -126,17 +143,18 @@
   });
 
   // ------------------------------------------------------------------ decide + write
-  // E-Sys's own text for "read from the vehicle" (gui.FRM, what DefaultFileHandlingController.openRead shows).
+  // E-Sys's own texts for a document without a file: gui.FRM "File read, not saved yet." (openRead: from the vehicle),
+  // gui.FGM "File generated, not saved yet." (openGenerated: e.g. a calculated SVT target).
   // Read on first use, never at start-up: E-Sys's Messages caches its bundle on the first read, and this script runs
   // before E-Sys applies language= from Esys.properties. An early read on a Windows that isn't English or German locks
   // E-Sys's whole GUI into the German base bundle.
-  var READ_DESC;
-  function readDesc() {
-    if (READ_DESC === undefined) {
-      READ_DESC = null;
-      try { READ_DESC = String(Java.type("com.bmw.esys.gui.Messages").getString("gui.FRM")); } catch (eM) {}
+  var DESC = {};
+  function desc(key) {
+    if (!(key in DESC)) {
+      DESC[key] = null;
+      try { DESC[key] = String(Java.type("com.bmw.esys.gui.Messages").getString(key)); } catch (eM) {}
     }
-    return READ_DESC;
+    return DESC[key];
   }
   function source(fh) {
     var proxy = getField(fh, C.fh, "currentFile");
@@ -209,9 +227,12 @@
     }
   }
 
-  function write(kind, logic) {
-    var model = logic.getModel();
-    if (!model) return;
+  // <series>_<VIN>_FA / _SVT_IST / _SVT_SOLL (no extension)
+  function docName(kind, role, id) {
+    return (id.series || "UNKNOWN") + "_" + id.vin + "_" + (kind === "FA" ? "FA" : "SVT_" + (role || "IST"));
+  }
+
+  function identity(kind, model) {
     var id = connection();
     if (kind === "FA") {
       var fid = faIdentity(model);
@@ -225,23 +246,107 @@
         id = { vin: id.vin || f2.vin, series: id.series || f2.series };
       }
     }
-    if (!id.vin || id.vin.length < 7) { log("FA/SVT backup: " + kind + " read, but no VIN is known - not saved"); return; }
+    return id;
+  }
+
+  function write(kind, role, logic) {
+    var model = logic.getModel();
+    if (!model) return;
+    var what = kind + (role ? " " + role : "");
+    var id = identity(kind, model);
+    if (!id.vin || id.vin.length < 7) { log("FA/SVT backup: " + what + " changed, but no VIN is known - not saved"); return; }
     var xml = String(logic.marshal());
     var dir = new File(DATA_DIR, kind === "FA" ? "FA\\FABak" : "SVT\\SVTBak");
     dir.mkdirs();
-    var name = (id.series || "UNKNOWN") + "_" + id.vin.substring(id.vin.length - 7);
+    var name = docName(kind, role, id);
     var target = new File(dir, name + ".xml");
     if (target.exists()) {
-      if (sameDocument(target, xml)) { log("FA/SVT backup: " + kind + " unchanged since the last backup (" + target + ")"); return; }
+      if (sameDocument(target, xml)) { log("FA/SVT backup: " + what + " unchanged since the last backup (" + target + ")"); return; }
       var stamp = new java.text.SimpleDateFormat("yyyyMMdd-HHmmss").format(new java.util.Date(target.lastModified()));
       var old = new File(dir, name + "_" + stamp + ".xml");
-      if (target.renameTo(old)) log("FA/SVT backup: previous " + kind + " backup kept as " + old.getName());
+      if (target.renameTo(old)) log("FA/SVT backup: previous " + what + " backup kept as " + old.getName());
       else log("FA/SVT backup: could not keep the previous " + target.getName());
     }
     var tmp = new File(dir, name + ".xml.tmp");
     java.nio.file.Files.write(tmp.toPath(), new java.lang.String(xml).getBytes("UTF-8"));
     java.nio.file.Files.move(tmp.toPath(), target.toPath(), java.nio.file.StandardCopyOption.REPLACE_EXISTING);
-    log("FA/SVT backup: saved " + kind + " read from the vehicle to " + target);
+    log("FA/SVT backup: saved " + what + (role === "SOLL" ? " calculated by E-Sys" : " read from the vehicle") + " to " + target);
+  }
+
+  // ------------------------------------------------------------------ FA Name / Kommentar: which car it is
+  var TABLES = api.tables ? new File(api.tables, "fa\\typekeys.tsv.gz") : null;
+  var typeKeys = {};   // type key -> row of typekeys.tsv.gz (or null), read on first use
+  function typeKey(tk) {
+    if (!tk || !TABLES || !TABLES.isFile()) return null;
+    if (tk in typeKeys) return typeKeys[tk];
+    typeKeys[tk] = null;
+    var r = null;
+    try {
+      r = new java.io.BufferedReader(new java.io.InputStreamReader(
+        new java.util.zip.GZIPInputStream(new java.io.FileInputStream(TABLES)), "UTF-8"));
+      var line;
+      while ((line = r.readLine()) !== null) {
+        var f = String(line).split("\t");
+        if (f[0] === tk) {
+          typeKeys[tk] = { series: f[2], model: f[3], body: f[4], market: f[5], drive: f[6], engine: f[7] };
+          break;
+        }
+      }
+    } catch (eT) {
+      log("FA name: type key table: " + eT);
+    } finally {
+      if (r) r.close();
+    }
+    return typeKeys[tk];
+  }
+  function str(f) { try { var v = f(); return v === null || v === undefined ? "" : String(v); } catch (e) { return ""; } }
+
+  // Fills Name and Kommentar of every FA entry that has neither; true when something changed
+  function labelFa(model) {
+    var changed = false, ids = model.getId();
+    for (var i = 0; i < ids.size(); i++) {
+      var id = ids.get(i), fa = id.getFa();
+      if (!fa || str(function () { return id.getName(); }).trim() || str(function () { return id.getComment(); }).trim()) continue;
+      var hd = fa.getHeader(), st = fa.getStandardFA();
+      var vin = hd ? str(function () { return hd.getVinLong(); }) : "";
+      var tk = st ? str(function () { return st.getTypeKey(); }) : "";
+      var series = st ? str(function () { return st.getSeries(); }) : "";
+      var t = typeKey(tk);
+      var name = [t && t.series || series, t && t.model, tk ? "(" + tk + ")" : "", vin].filter(function (x) { return x; }).join(" ");
+      var tc = st ? str(function () { return st.getTimeCriteria(); }) : "";
+      var colour = st ? str(function () { return st.getColourCode(); }) : "";
+      var fabric = st ? str(function () { return st.getFabricCode(); }) : "";
+      var date = hd ? (str(function () { return hd.getDate(); }) + " " + str(function () { return hd.getTime(); })).trim() : "";
+      var comment = (t ? [t.body, t.market, t.drive, t.engine] : []).concat([
+        /^\d{4}$/.test(tc) ? "built " + tc.substring(0, 2) + "/20" + tc.substring(2) : "",
+        colour ? "paint " + colour : "", fabric ? "upholstery " + fabric : "", date ? "FA of " + date : ""
+      ]).filter(function (x) { return x; }).join(", ");
+      if (!name) continue;
+      id.setName(name);
+      if (comment) id.setComment(comment);
+      changed = true;
+    }
+    return changed;
+  }
+
+  // Name / Kommentar labels read the FA when painted: repaint the trees that show this FA
+  function refreshTrees(logic) {
+    var ctls = lastTargets.filter(function (t) { return t.ctl && t.logic === logic; }).map(function (t) { return t.ctl; });
+    if (!ctls.length) return;
+    javax.swing.SwingUtilities.invokeLater(function () {
+      ctls.forEach(function (c) {
+        try {
+          var tree = c.getTree(), m = tree.getModel();
+          if (m instanceof javax.swing.tree.DefaultTreeModel) {
+            (function walk(n) {
+              m.nodeChanged(n);
+              for (var i = 0; i < m.getChildCount(n); i++) walk(m.getChild(n, i));
+            })(m.getRoot());
+          }
+          tree.repaint();
+        } catch (eR) {}
+      });
+    });
   }
 
   var ticks = 0;
@@ -255,24 +360,111 @@
       var en = it.next();
       if (now - en.getValue() < 500) continue;       // let E-Sys finish setting the file handling
       it.remove();
-      var logic = en.getKey(), kind = kindOf(logic);
+      var logic = en.getKey(), kind = kindOf(logic), role = kind === "SVT" ? (roleOf.get(logic) || "IST") : null;
       try {
         var fh = fhOf.get(logic);
         if (!fh || !C.fh.isInstance(fh)) { log("FA/SVT backup: " + kind + " replaced, file handling unknown - not saved"); continue; }
+        if (kind === "FA" && logic.getModel()) {
+          try {
+            if (labelFa(logic.getModel())) { refreshTrees(logic); log("FA name: filled in for the FA in E-Sys"); }
+          } catch (eN) {
+            log("FA name: " + eN);
+          }
+        }
         var src = source(fh);
         if (src.file !== null && src.file.exists()) continue;   // opened from (or saved to) a file: not a vehicle read
         // E-Sys marks a document without a file as read ("File read, not saved yet."), generated or updated (e.g. an
-        // FA changed by the FA Helper's Apply): only a read comes from the vehicle
-        var rd = readDesc();
-        if (rd && src.desc && src.desc !== rd) continue;
-        if (!logic.getModel()) continue;                         // closed / cleared
-        write(kind, logic);
+        // FA changed by the FA Helper's Apply): an FA / SVT actual counts when read from the vehicle, an SVT target
+        // when calculated (generated)
+        var want = desc(role === "SOLL" ? "gui.FGM" : "gui.FRM");
+        if (want && src.desc && src.desc !== want) continue;
+        var model = logic.getModel();
+        if (!model) continue;                                    // closed / cleared
+        if (role === "SOLL") {
+          if (lastSoll.get(logic) === model) continue;           // the same target, edited: not a new calculation
+          lastSoll.put(logic, model);
+        }
+        write(kind, role, logic);
       } catch (eW) {
         log("FA/SVT backup failed for " + kind + ": " + eW);
       }
     }
   }
 
+  // ------------------------------------------------------------------ Save As: suggest the backup name
+  // E-Sys's Save As (FileHandlingSupport.saveAs) empties the file name before showing its file dialog. A press on a
+  // Save / Save As button or menu item tells us which document it is for (the action's FileHandlingSupport); when that
+  // document's dialog then opens with an empty name, the name is filled in. The user can still change it.
+  var saveCtx = null;     // { name, t } from the last press on a Save action
+
+  function suggestName(support, isTarget, saveOnly) {
+    var ctl = getField(support, C.fhs, "controller");
+    var logic = null;
+    try { logic = ctl ? ctl.getLogic() : null; } catch (eL) {}
+    var kind = logic ? kindOf(logic) : null;
+    if (!kind || !logic.getModel()) return null;
+    if (saveOnly && C.fh.isInstance(ctl)) {
+      var src = source(ctl);
+      if (src.file !== null && src.file.exists()) return null;   // plain Save of a document that has a file: no dialog
+    }
+    var role = kind === "SVT" ? (isTarget ? "SOLL" : (roleOf.get(logic) || "IST")) : null;
+    var id = identity(kind, logic.getModel());
+    return id.vin && id.vin.length >= 7 ? docName(kind, role, id) + ".xml" : null;
+  }
+
+  function hookChooser(fc) {
+    if (!fc || hooked.containsKey(fc)) return;
+    hooked.put(fc, true);
+    fc.addHierarchyListener(new java.awt.event.HierarchyListener({
+      hierarchyChanged: function (he) {
+        if ((he.getChangeFlags() & java.awt.event.HierarchyEvent.SHOWING_CHANGED) === 0 || !he.getComponent().isShowing()) return;
+        var f = System.getProperties().get("ocm.saveOnShow");
+        if (f) f(he.getComponent());
+      }
+    }));
+  }
+
+  props.put("ocm.saveOnClick", function (ev) {
+    var id = ev.getID();
+    if (id !== java.awt.event.MouseEvent.MOUSE_PRESSED && id !== java.awt.event.MouseEvent.MOUSE_RELEASED) return;
+    var b = ev.getSource();
+    if (!(b instanceof javax.swing.AbstractButton)) return;
+    var a = b.getAction();
+    var cn = a ? String(a.getClass().getName()) : "";
+    if (cn.indexOf("com.bmw.esys.gui.FileHandlingSupport$Save") !== 0) return;   // SaveAction, SaveAsAction, SaveAsSvtTargetAction
+    try {
+      var support = getField(a, a.getClass(), "this$0");
+      if (!support || !C.fhs.isInstance(support)) return;
+      hookChooser(getField(support, C.fhs, "fcSave"));
+      var name = suggestName(support, cn.indexOf("SvtTarget") >= 0, cn === "com.bmw.esys.gui.FileHandlingSupport$SaveAction");
+      saveCtx = name ? { name: name, t: System.currentTimeMillis() } : null;
+    } catch (eC) {
+      log("FA/SVT backup: Save As name: " + eC);
+    }
+  });
+
+  props.put("ocm.saveOnShow", function (fc) {
+    var ctx = saveCtx;
+    if (!ctx || fc.getDialogType() !== javax.swing.JFileChooser.SAVE_DIALOG) return;
+    saveCtx = null;
+    if (System.currentTimeMillis() - ctx.t > 15000) return;
+    var cur = fc.getSelectedFile();
+    if (cur !== null && String(cur.getName()).length) return;
+    javax.swing.SwingUtilities.invokeLater(function () {
+      try { fc.setSelectedFile(new File(fc.getCurrentDirectory(), ctx.name)); } catch (eS) {}
+    });
+  });
+
+  if (C.fhs && !props.get("ocm.saveClickHooked")) {
+    props.put("ocm.saveClickHooked", true);
+    java.awt.Toolkit.getDefaultToolkit().addAWTEventListener(new java.awt.event.AWTEventListener({
+      eventDispatched: function (ev) {
+        var f = System.getProperties().get("ocm.saveOnClick");
+        if (f) f(ev);
+      }
+    }), java.awt.AWTEvent.MOUSE_EVENT_MASK);
+  }
+
   log("FA/SVT backup on: " + DATA_DIR);
-  return { tick: tick };
+  return { tick: tick, docName: docName, labelFa: labelFa };
 });

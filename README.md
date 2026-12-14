@@ -209,9 +209,12 @@ E-Sys started by OpenLauncher has an **OpenLauncher** section at the bottom of i
   - DTC doesn't start while E-Sys is busy (coding, flashing).
 - **Fault texts** ship with Open CAFD Map in `data\dtc\`, built from ISTA, and update through **Check for updates**. Nothing from ISTA is needed on your PC.
 
-**FA / SVT auto-backup.** Every FA and SVT that E-Sys reads from the vehicle is saved as a copy in E-Sys's data folder (`Path.Home`, for example `H:\Data`), with no button to press:
-- **FA:** `FA\FABak\<series>_<last 7 of VIN>.xml`; **SVT:** `SVT\SVTBak\<series>_<last 7 of VIN>.xml`. The files are E-Sys's own FA / SVT XML, so **Load** opens them like any other.
-- **Covered:** Vehicle Order **Read** and SVT Actual **Read (VCM)** / **Read (ECU)** in Coding, and the FA and SVT editors. Files you **Load** aren't copied, and neither is the calculated SVT target.
+**FA / SVT auto-backup.** Every FA and SVT that E-Sys reads from the vehicle, and every SVT target it calculates, is saved as a copy in E-Sys's data folder (`Path.Home`, for example `H:\Data`), with no button to press:
+- **FA:** `FA\FABak\<series>_<VIN>_FA.xml`; **SVT actual:** `SVT\SVTBak\<series>_<VIN>_SVT_IST.xml`; **SVT target:** `SVT\SVTBak\<series>_<VIN>_SVT_SOLL.xml`, for example `G020_WBA12345670A12345_SVT_IST.xml`. The files are E-Sys's own FA / SVT XML, so **Load** opens them like any other.
+- **Covered:** Vehicle Order **Read**, SVT Actual **Read (VCM)** / **Read (ECU)** and SVT Target **Calculate** in Coding, and the FA and SVT editors. Files you **Load** aren't copied. Changes you make to a calculated target by hand aren't copied either; calculate again for a new copy.
+- **Save As names:** when you save an FA or SVT that has no file yet, E-Sys's file dialog suggests the same name (VIN, and `IST` / `SOLL` for an SVT). You can still change it. Only Save / Save As clicked with the mouse (button or menu) fills the name, not Ctrl+S.
+- **FA Name / Kommentar:** an FA whose **Name** and **Kommentar** are empty (as E-Sys reads or loads them) gets them filled in, so the FA tree shows which car it is: Name `G20 318D (5V31) WBA12345670A12345`, Kommentar body, market, drive, engine, build date, paint, upholstery and the FA's date. This only changes E-Sys's FA list entry, not the vehicle order itself; it's saved when you save the FA.
+- Backups made before this version are named `<series>_<last 7 of VIN>.xml`; they stay where they are.
 - **Older backups are kept:** if the backup for that car already exists with different content, it's renamed to `<name>_<date-time>.xml` first. Reading an unchanged car again doesn't add a copy.
 - **Log:** every backup is written to `agent.log`. Tested on E-Sys 25.x; on other versions it's tried too (see E-Sys versions above), so check the folders after your first read.
 

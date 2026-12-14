@@ -260,7 +260,7 @@ LAUNCH_OPTIONS = [  # key, label, help
     ("launch_labels", "Name Injection", "Names and value labels in the CAF / FDL trees and the vehicle profile"),
     ("launch_on_demand", "Build labels on demand", "New CAFD versions are labelled in the background"),
     ("launch_tools", "Additional Utilities", "Compare NCD, Cheat Sheet, FA Helper and DTC in E-Sys's navigation bar"),
-    ("launch_backup", "FA / SVT auto-backup", "Copies every FA / SVT read from the car to FA\\FABak and SVT\\SVTBak"),
+    ("launch_backup", "FA / SVT auto-backup", "Copies every FA / SVT read from the car (and every calculated SVT target) to FA\\FABak and SVT\\SVTBak, named after the VIN"),
 ]
 OPTION_LABELS = {k: label for k, label, _ in LAUNCH_OPTIONS}
 OPTION_LABELS["launch_clean"] = "Clean boot"

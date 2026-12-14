@@ -18,6 +18,20 @@ class SettingsGroups(unittest.TestCase):
         self.assertEqual(sorted(grouped), sorted(k for k, *_ in openlauncher.FIELDS))
 
 
+    def test_shorter_help_only_for_real_fields(self):
+        import openlauncher
+        import ecux_settings
+        self.assertLessEqual(set(ecux_settings.HELP), {k for k, *_ in openlauncher.FIELDS})
+
+
+class Shell(unittest.TestCase):
+    def test_nav_icons_for_every_page(self):
+        import openlauncher
+        for key in openlauncher.PAGES:
+            for state in ("off", "on"):
+                self.assertTrue(os.path.exists(os.path.join(ROOT, "assets", f"nav-{key}-{state}.png")), (key, state))
+
+
 class BackupEditorLook(unittest.TestCase):
     def test_restyled_editor(self):
         import bc_gui

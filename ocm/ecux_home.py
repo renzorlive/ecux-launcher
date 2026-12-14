@@ -206,7 +206,7 @@ class Hero:
         for i in range(0, W - split, 2):
             t = i / max(W - split, 1)
             cv.create_line(split + i, 0, split + i, H, fill=_mix(C["card"], "#15213a", min(1, t * 1.6) * 0.8), width=2)
-        img = car_image(self.app, W - split - 8)
+        img = car_image(self.app, W - split - 8) if W - split >= 290 else None     # no room: no car
         if img:
             cv.create_image(split + (W - split) / 2, H - 22, anchor="s", image=img)
         # identity
@@ -488,5 +488,18 @@ def build(app, page):
         elif not head.winfo_ismapped():
             head.pack(fill="x", before=slot)
     app.show_page = show_page
+    # narrow window: "Updates" goes under "Read from the car" instead of beside it
+    def reflow(e):
+        narrow = e.width < 640
+        if narrow == getattr(cols, "_narrow", None):
+            return
+        cols._narrow = narrow
+        cols.columnconfigure(1, weight=0 if narrow else 1, uniform="" if narrow else "c")
+        cols.columnconfigure(0, uniform="" if narrow else "c")
+        recent.grid_configure(padx=0 if narrow else (0, 28))
+        upd.grid_configure(row=1 if narrow else 0, column=0 if narrow else 1, pady=(22, 0) if narrow else 0)
+    cols.bind("<Configure>", reflow)
+
+    __import__("ecux_shell").apply(app)       # the window around the pages
     app.after(300, refresh_car)
     app.bind("<FocusIn>", lambda e: e.widget is app and app.after_idle(refresh_car), add="+")

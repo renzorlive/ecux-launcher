@@ -27,6 +27,15 @@ GROUPS = (
 )
 
 
+HELP = {   # shorter than OpenCAFDMap's: the section says what the group is for
+    "series": "Value labels are worked out for it. Not the E-Sys target: see Chassis lookup",
+    "context": "Shortens value labels to what matters for this class",
+    "esys_ui_scale": "Try 1 if E-Sys draws over itself on a scaled display",
+    "esys_language": "Menus and messages of E-Sys started by ECUX",
+    "workspace": "Database, cache, definitions and logs",
+}
+
+
 def _styles(app):
     st = ttk.Style(app)
     st.configure("SetLabel.TLabel", background=C["card"], foreground=C["text"], font=app.f["bold"])
@@ -48,7 +57,9 @@ def _section(page, title, sub, first=False, aside=None):
         ttk.Label(page, text=sub, style="SecSub.TLabel").pack(anchor="w", padx=4, pady=(0, 8))
     s = ui.card(page, padding=(20, 6))
     s.outer.pack(fill="x")
+    s.columnconfigure(0, minsize=290)          # the same columns in every section: the controls line up
     s.columnconfigure(1, weight=1)
+    s.columnconfigure(2, minsize=112)
     return s
 
 
@@ -68,19 +79,15 @@ def build(app, page, fields, series_label, chassis_target, explain):
     _styles(app)
     app.vars = {}
     meta = {k: (label, kind, hlp) for k, label, kind, hlp in fields}
-    saved = {}
-
-    def saved_label(parent):
-        saved["w"] = ttk.Label(parent, text="Changes are saved automatically", style="SecSub.TLabel")
-        return saved["w"]
     contexts = ["none"] + sorted(os.path.basename(p) for p in glob.glob(os.path.join(config.DATA, "contexts", "*.xml")))
     series_values = [series_label(c) for c in sys.modules[type(app).__module__].MAIN_SERIES]
 
     for gi, (title, sub, keys) in enumerate(GROUPS):
-        sec = _section(page, title, sub, first=gi == 0, aside=None if gi else lambda h: saved_label(h))
+        sec = _section(page, title, sub, first=gi == 0)
         for r, key in enumerate(keys):
             label, kind, hlp = meta[key]
-            hl = _row(app, sec, r, label, hlp[:1].upper() + hlp[1:])
+            hlp = HELP.get(key, hlp[:1].upper() + hlp[1:])
+            hl = _row(app, sec, r, label, hlp)
             v = app.vars[key] = tk.StringVar(value=str(app.cfg.get(key) or ""))
             if kind == "context":
                 w = ttk.Combobox(sec, textvariable=v, values=contexts, state="readonly")
@@ -170,8 +177,9 @@ def build(app, page, fields, series_label, chassis_target, explain):
             app.save(quiet=True)
             state["last"] = current()
             app.write("Settings saved")
-            saved["w"].configure(text="✓  Saved", style="Saved.TLabel")
-            app.after(2500, lambda: saved["w"].configure(text="Changes are saved automatically", style="SecSub.TLabel"))
+            before = app.page_sub.get()               # the page's subtitle says it, briefly
+            app.page_sub.set("✓  Saved")
+            app.after(2000, lambda: app.page_sub.get() == "✓  Saved" and app.page_sub.set(before))
         finally:
             state["busy"] = False
 

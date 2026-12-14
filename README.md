@@ -135,6 +135,7 @@ Your workspace (DB, settings, `my_names.tsv`) is never touched.
   - local commits get a branch named `openlauncher-backup-<time>`.
 
   `workspace\` and `config.json` are git-ignored and never touched. A git clone is updated with `git pull --ff-only`. Command line: `python ocm\updater.py [--update]`.
+- **Definition updates** in a clone also work when the pull can't run (your own commits, another branch): only `names\`, `definitions\`, `data\` and `definitions.json` are taken from `origin/main` (through git, checked against `definitions.json`), and your code and history stay as they are. Your edits to those files are backed up to `workspace\backups\` first.
 
 The definitions version (`definitions.json`, e.g. `2026.11.09.1`) is bumped automatically on GitHub after every merged contribution.
 

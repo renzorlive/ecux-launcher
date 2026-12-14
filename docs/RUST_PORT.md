@@ -14,7 +14,15 @@ This branch hosts the native Rust rewrite of OpenLauncher (replacing the Python 
 
 ## Building & Running from the Root Directory
 
-No `.bat` launcher wrapper is required:
+No `.bat` launcher wrapper is required — use `build.ps1` (supports `-Test`, `-Run`, `-DebugBuild`, `-Clean`):
+
+```powershell
+.\build.ps1          # builds target\release\OpenLauncher.exe and copies it to .\OpenLauncher.exe
+.\build.ps1 -Test    # runs cargo test --workspace before building
+.\build.ps1 -Run     # builds and launches .\OpenLauncher.exe
+```
+
+Or run Cargo directly:
 
 ```powershell
 cargo build --release

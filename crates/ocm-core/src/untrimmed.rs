@@ -1899,9 +1899,11 @@ pub fn realign_cid_one_fn(
     // One-function groups (2026-12-14, same as ocm/untrimmed.py): E-Sys Plus names function 0 by index and can't
     // shift a name inside a group with one function. Such a layout gets the reference's name when every version of it
     // in the DBs has at least one value code the reference names (E-Sys Plus names values by value). Measured against
-    // BMW's own names: 779 layouts, 0 wrong. Only fields longer than one byte (data tables): a one-byte value such
-    // as 00 matches any setting, and a reused address then borrowed another group's names (00003860 3002-3004 got
-    // TL_ID / CAF_ID / SIGNATURE). apply_transferred and the agent also need a named value in the version.
+    // BMW's own names: 779 layouts, 0 wrong. Or, without a shared value, when the reference's field has this field's
+    // shape: one function, and every value it names is exactly as long as this field (59 layouts, 0 wrong;
+    // 000043AF Lmm1 016_020_000). Only fields longer than one byte (data tables): a one-byte value such as 00 matches
+    // any setting, and a reused address then borrowed another group's names (00003860 3002-3004 got TL_ID / CAF_ID /
+    // SIGNATURE). apply_transferred and the agent take a packaged layout's name in such a group.
     const SYSTEM_NAMES: [&str; 3] = ["TL_ID", "CAF_ID", "SIGNATURE"];
     type OneFnCand = (String, Vec<(String, String)>, String);
     let mut cand: BTreeMap<(String, String), BTreeSet<OneFnCand>> = BTreeMap::new();
@@ -1928,6 +1930,7 @@ pub fn realign_cid_one_fn(
                 .get(&0)
                 .map(|m| m.iter().filter(|(_, n)| !n.is_empty()).collect())
                 .unwrap_or_default();
+            let lengths: BTreeSet<usize> = vnames.keys().map(|c| c.len() / 2).collect();
             for (h, fs) in addr_layouts {
                 if fs.len() != 1 || fs[0].0 .1 <= fs[0].0 .0 {
                     continue;
@@ -1935,7 +1938,12 @@ pub fn realign_cid_one_fn(
                 let Some(vcs) = one_fn.get(&(a.clone(), h.clone())) else {
                     continue;
                 };
-                if vcs.is_empty() || !vcs.iter().all(|cs| cs.iter().any(|c| vnames.contains_key(c))) {
+                if vcs.is_empty() {
+                    continue;
+                }
+                let size = (fs[0].0 .1 - fs[0].0 .0 + 1) as usize;
+                let same_shape = lengths.len() == 1 && lengths.contains(&size);
+                if !same_shape && !vcs.iter().all(|cs| cs.iter().any(|c| vnames.contains_key(c))) {
                     continue;
                 }
                 let codes: BTreeSet<&String> = vcs.iter().flatten().collect();
@@ -1953,8 +1961,7 @@ pub fn realign_cid_one_fn(
     }
     for ((a, h), got) in cand {
         let names: HashSet<String> = got.iter().map(|g| g.0.to_uppercase()).collect();
-        let values: HashSet<&Vec<(String, String)>> = got.iter().map(|g| &g.1).collect();
-        if names.len() != 1 || values.len() != 1 {
+        if names.len() != 1 {
             *counts
                 .entry("one-function layouts two references name differently")
                 .or_insert(0) += 1;
@@ -1965,10 +1972,19 @@ pub fn realign_cid_one_fn(
         if e.functions.contains_key(&k) {
             continue;
         }
-        let (fname, vs, gname) = got.into_iter().next().unwrap();
+        // references may name different presets: keep the value names they don't contradict each other on
+        let mut vals: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
+        for g in &got {
+            for (x, vn) in &g.1 {
+                vals.entry(x.clone()).or_default().insert(vn.clone());
+            }
+        }
+        let (fname, _vs, gname) = got.into_iter().next().unwrap();
         e.functions.insert(k.clone(), fname);
-        for (x, vn) in vs {
-            e.values.insert((k.0, k.1, k.2.clone(), x), vn);
+        for (x, vns) in vals {
+            if vns.len() == 1 {
+                e.values.insert((k.0, k.1, k.2.clone(), x), vns.into_iter().next().unwrap());
+            }
         }
         if e.group_name.is_none() && !gname.is_empty() {
             e.group_name = Some(gname);
@@ -3922,6 +3938,63 @@ mod tests {
         assert_eq!(g.values.len(), 1);
         assert_eq!(g.values[&(0, 251, "11111111b".into(), "AA".into())], "Wert_1");
         assert_eq!(g.group_name.as_deref(), Some("G3004"));
+    }
+
+    #[test]
+    fn test_one_function_data_table_of_the_references_shape_is_named_without_a_shared_value() {
+        // 000043AF 016_020_000 Lmm1: other presets than the reference's, same one 252-byte function
+        let k: FieldKey = (0, 251, "11111111b".into());
+        let (ab, cd, v1, v2) = ("AB".repeat(252), "CD".repeat(252), "01".repeat(252), "02".repeat(252));
+        let (n, g) = one_fn_realign(
+            "000043AF",
+            &[(0, "Lmm1_Data", ab.as_str(), "Wert_1"), (0, "Lmm1_Data", cd.as_str(), "Wert_2")],
+            1,
+            &[&[v1.as_str()], &[v2.as_str()]],
+            k.clone(),
+        );
+        assert_eq!(n.get("one-function layouts named by value evidence"), Some(&1));
+        assert_eq!(g.unwrap().functions[&k], "Lmm1_Data");
+    }
+
+    #[test]
+    fn test_one_function_two_references_with_the_same_name_but_other_presets_agree() {
+        // 000017BC 3042: both references say CAH_SMO_DYN_PARAM_DATA, each names its own presets
+        let tmp = TempDir::new().unwrap();
+        let root = tmp.path();
+        let k: FieldKey = (0, 251, "11111111b".into());
+        let (ab, cd, v01) = ("AB".repeat(252), "CD".repeat(252), "01".repeat(252));
+        let mut byidx: ByIndexData = BTreeMap::new();
+        for (r, own, own_name, shared_name) in
+            [("120_068_000", &ab, "Wert_1", "Wert_9"), ("130_001_000", &cd, "Wert_2", "Wert_8")]
+        {
+            let mut e = ByIndexEntry::default();
+            e.group_name = Some("Lmm1".into());
+            e.func_names.insert(0, "Lmm1_Data".into());
+            let p = e.param_names.entry(0).or_default();
+            p.insert(own.clone(), own_name.into());
+            p.insert(v01.clone(), shared_name.into());
+            byidx.insert(("3003".into(), r.into()), e);
+        }
+        save_index(&byindex_dir(root).join("000043AF.tsv.gz"), &byidx).unwrap();
+        let h = layout_hash(&[(0, 251, "11111111b")]);
+        let mut layouts: CafdLayouts = HashMap::new();
+        layouts.entry("3003".into()).or_default().insert(h.clone(), vec![(k.clone(), bset_of(&[&v01]), BTreeSet::new())]);
+        let mut one_fn = OneFnCodes::new();
+        one_fn.insert(("3003".into(), h.clone()), vec![bset_of(&[&v01])]);
+        let n = realign_cid_one_fn(root, "000043AF", &layouts, &one_fn, &mut |_| {}).unwrap();
+        assert_eq!(n.get("one-function layouts named by value evidence"), Some(&1));
+        let g = &load_pack(&transferred_dir(root).join("000043AF.tsv.gz")).unwrap().groups[&("3003".to_string(), h)];
+        assert_eq!(g.functions[&k], "Lmm1_Data");
+        assert!(!g.values.contains_key(&(0, 251, "11111111b".into(), v01.clone()))); // Wert_9 vs Wert_8
+    }
+
+    #[test]
+    fn test_one_function_data_table_of_another_length_is_not_named_by_shape() {
+        let k: FieldKey = (0, 251, "11111111b".into());
+        let (ab, v1) = ("AB".repeat(200), "01".repeat(252));
+        let (n, _g) =
+            one_fn_realign("000043AF", &[(0, "Lmm1_Data", ab.as_str(), "Wert_1")], 1, &[&[v1.as_str()]], k);
+        assert_eq!(n.get("one-function layouts named by value evidence"), None);
     }
 
     #[test]

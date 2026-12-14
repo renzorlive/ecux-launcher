@@ -1094,9 +1094,9 @@ pub fn apply_transferred(con: &mut Connection, tidx: &HashMap<String, PackData>)
                             })
                             .collect();
                         // every value code named; or a one-function group (E-Sys Plus can't shift a name inside it)
-                        // of more than one byte where this version shows at least one value the reference names
-                        // (realign_cid, 2026-12-14)
-                        if vnames.len() == hexes.len() || (one_fn.contains(&fpk) && !vnames.is_empty() && en > st) {
+                        // of more than one byte, whose layout realign_cid named by value evidence or by the field's
+                        // shape (2026-12-14)
+                        if vnames.len() == hexes.len() || (one_fn.contains(&fpk) && en > st) {
                             Some((fn_name.clone(), vnames))
                         } else {
                             None
@@ -1852,11 +1852,11 @@ mod transferred_rule_tests {
             .unwrap();
         assert_eq!(labels, vec!["wert_01 Wert_1 [x]", "wert_02 [x]"]);
 
-        // no named value in this version: placeholder stays
+        // no named value in this version: realign named the layout (values or shape), so the data table takes it
         let (mut con, h) = one_fn_db(&[("3004", vec![((0, 251, "11111111b"), vec!["CC", "DD"])])]);
         apply_transferred(&mut con, &one_fn_pack("3004", &h["3004"], "Lmm2_Data", &[("AA", "Wert_1")])).unwrap();
         let src: String = con.query_row("SELECT name_source FROM func WHERE pk=1", [], |r| r.get(0)).unwrap();
-        assert_eq!(src, "derived");
+        assert_eq!(src, "transferred");
 
         // a group with more functions still needs every value named
         let (mut con, h) = one_fn_db(&[(

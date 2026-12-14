@@ -39,6 +39,30 @@ fn python_baseline_root(repo: &Path) -> Option<PathBuf> {
     None
 }
 
+fn copy_tree(src: &Path, dst: &Path) {
+    fs::create_dir_all(dst).unwrap();
+    for e in fs::read_dir(src).unwrap().flatten() {
+        let p = e.path();
+        let d = dst.join(e.file_name());
+        if p.is_dir() {
+            copy_tree(&p, &d);
+        } else {
+            fs::copy(&p, &d).unwrap();
+        }
+    }
+}
+
+/// A Python root with v3-testing's code (`ocm/`) and THIS repo's names, definitions and data, so the comparison is
+/// code against code on identical inputs (the branches' names can differ, e.g. packs updated on one branch first).
+fn python_root_with_repo_data(py_root: &Path, repo: &Path, into: &Path) -> PathBuf {
+    let r = into.join("pyroot");
+    copy_tree(&py_root.join("ocm"), &r.join("ocm"));
+    for d in ["names", "definitions", "data"] {
+        copy_tree(&repo.join(d), &r.join(d));
+    }
+    r
+}
+
 fn write_gz(path: &Path, content: &str) {
     if let Some(p) = path.parent() {
         fs::create_dir_all(p).unwrap();
@@ -126,6 +150,7 @@ fn synthetic_full_and_ondemand_byte_parity_with_python() {
         return;
     }
     let tmp = tempfile::tempdir().unwrap();
+    let py_root = python_root_with_repo_data(&py_root, &root, tmp.path());
     let ws_py = tmp.path().join("ws_py");
     let ws_rs = tmp.path().join("ws_rs");
     let cache_dir = tmp.path().join("cache");
@@ -344,6 +369,7 @@ fn real_g020_cafds_byte_parity_with_python() {
 
     for ctx_name in ["none", "G20_LCI_US_330ixDrive_89FF.xml"] {
         let tmp = tempfile::tempdir().unwrap();
+        let py_root = python_root_with_repo_data(&py_root, &root, tmp.path());
         let sample_cache = tmp.path().join("sample_cache");
         fs::create_dir_all(&sample_cache).unwrap();
         for src in &chosen {

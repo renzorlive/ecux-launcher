@@ -374,12 +374,6 @@
     for (var h in hexes) if (!g.V[uKey + "|" + h]) return false;
     return true;
   }
-  // at least one of these value codes is named in layout g (enough for a one-function group of more than one
-  // byte: build_defdb.py apply_transferred)
-  function namesAnyValue(g, uKey, hexes) {
-    for (var h in hexes) if (g.V[uKey + "|" + h]) return true;
-    return false;
-  }
   function fieldMatch(uPack, addr, uKey, hexes) {
     var cand = (uPack && uPack.pos) ? uPack.pos[addr + "|" + uKey] : null;
     if (!cand) return null;
@@ -665,8 +659,9 @@
             untrimmedHits++;
           } else if (tG && tG.F[uKey] && !(uG && uG.F[uKey]) && isPlaceholder(fn.getName())
                      && (namesValues(tG, uKey, fnHexes, true)
-                         || (fns.size() === 1 && end > start && namesAnyValue(tG, uKey, fnHexes)))) {
-            // a layout realign decided (ocm/untrimmed.py): its name for this field
+                         || (fns.size() === 1 && end > start))) {
+            // a layout realign decided (ocm/untrimmed.py): its name for this field; a one-function group of more
+            // than one byte needs no value names (realign checked its values or its shape)
             fn.setName(tG.F[uKey] + POS_MARK);
             addNote(TRANSFER_NOTE);
             vG = tG;

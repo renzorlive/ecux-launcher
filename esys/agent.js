@@ -124,6 +124,13 @@
     legacyCafClass = java.lang.Class.forName(LEGACY_CAF);
     legacyInterpClass = java.lang.Class.forName("com.bmw.esys.domain.base.caf.TInterpretations");
   } catch (eNoLegacy) {}
+  // Rebuilds a TInterpretations node's value list after renaming. 26.x moved Fdl1TreeNode from gui.fdl to
+  // gui.fdl.model (same static method); with a stale list E-Sys can't draw or search the renamed value ([G012]).
+  var fdl1TreeNode = null;
+  ["com.bmw.esys.gui.fdl.Fdl1TreeNode", "com.bmw.esys.gui.fdl.model.Fdl1TreeNode"].forEach(function (n) {
+    if (fdl1TreeNode === null) { try { fdl1TreeNode = Java.type(n); } catch (eNoFdl) {} }
+  });
+  if (fdl1TreeNode === null && legacyCafClass === null) log("Fdl1TreeNode not found: renamed values may not show in E-Sys's value lists");
   function isLegacyCaf(obj) { return legacyCafClass !== null && obj !== null && legacyCafClass.isInstance(obj); }
 
   function saveCafXml(caf, file) {
@@ -909,7 +916,7 @@
       var uo = (typeof node.getUserObjectNoWrapper === "function") ? node.getUserObjectNoWrapper() : null;
       if (uo && uo.getClass().getName() === "com.bmw.esys.domain.jaxb.caf1.TInterpretations") {
         if (node.getChildCount() > 0) {
-          com.bmw.esys.gui.fdl.Fdl1TreeNode.setInterpretationSelectionList(node.getChildAt(0));
+          fdl1TreeNode.setInterpretationSelectionList(node.getChildAt(0));
         }
       } else if (uo && legacyInterpClass !== null && legacyInterpClass.isInstance(uo) && node.getChildCount() > 0) {
         // E-Sys 3.x: the "Ausgelesen" (read) value's dropdown still lists the old value names after renaming,

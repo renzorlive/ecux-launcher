@@ -925,6 +925,19 @@ pub fn apply_transferred(con: &mut Connection, tidx: &HashMap<String, PackData>)
             res
         };
 
+        let dg_fn_count: HashMap<i64, usize> = {
+            let mut stmt = con.prepare(
+                "SELECT f.dg_pk, count(*) FROM func f JOIN cafd c ON c.pk=f.cafd_pk \
+                 WHERE c.cafd_id=? GROUP BY f.dg_pk",
+            )?;
+            let res = stmt
+                .query_map([cid.as_str()], |r| {
+                    Ok((r.get::<_, i64>(0)?, r.get::<_, i64>(1)? as usize))
+                })?
+                .collect::<std::result::Result<HashMap<_, _>, _>>()?;
+            res
+        };
+
         let mut vals_by_fn: HashMap<i64, Vec<(i64, i64, String, Option<String>, Option<String>)>> =
             HashMap::new();
         {
@@ -954,6 +967,7 @@ pub fn apply_transferred(con: &mut Connection, tidx: &HashMap<String, PackData>)
 
         let funcs: Vec<(
             i64,
+            i64,
             String,
             i64,
             i64,
@@ -962,7 +976,7 @@ pub fn apply_transferred(con: &mut Connection, tidx: &HashMap<String, PackData>)
             Option<String>,
         )> = {
             let mut stmt = con.prepare(
-                "SELECT f.pk, f.address, f.start, f.end, f.mask, f.name_source, f.comment \
+                "SELECT f.pk, f.dg_pk, f.address, f.start, f.end, f.mask, f.name_source, f.comment \
                  FROM func f JOIN cafd c ON c.pk=f.cafd_pk \
                  WHERE c.cafd_id=? AND (f.name_source='derived' OR \
                  (f.name_source IN ('contributed', 'sheet', 'cheatsheet', 'legacy') AND f.name LIKE ?))",
@@ -971,19 +985,20 @@ pub fn apply_transferred(con: &mut Connection, tidx: &HashMap<String, PackData>)
                 .query_map(params![cid.as_str(), like_pat.as_str()], |r| {
                     Ok((
                         r.get::<_, i64>(0)?,
-                        r.get::<_, String>(1)?,
-                        r.get::<_, i64>(2)?,
+                        r.get::<_, i64>(1)?,
+                        r.get::<_, String>(2)?,
                         r.get::<_, i64>(3)?,
-                        r.get::<_, Option<String>>(4)?.unwrap_or_default(),
-                        r.get::<_, String>(5)?,
-                        r.get::<_, Option<String>>(6)?,
+                        r.get::<_, i64>(4)?,
+                        r.get::<_, Option<String>>(5)?.unwrap_or_default(),
+                        r.get::<_, String>(6)?,
+                        r.get::<_, Option<String>>(7)?,
                     ))
                 })?
                 .collect::<std::result::Result<Vec<_>, _>>()?;
             res
         };
 
-        for (fpk, addr, st, en, mk, src, cmt) in funcs {
+        for (fpk, dg_pk, addr, st, en, mk, _src, cmt) in funcs {
             let mk_norm = untrimmed::norm_mask(&mk);
             let k = (st, en, mk_norm.clone());
             let v = vals_by_fn.get(&fpk).map(Vec::as_slice).unwrap_or(&[]);
@@ -995,17 +1010,18 @@ pub fn apply_transferred(con: &mut Connection, tidx: &HashMap<String, PackData>)
                     .and_then(|h| pack.groups.get(&(addr.clone(), h.clone())))
                 {
                     if let Some(fn_name) = g.functions.get(&k) {
-                        if hexes
+                        let single_fn_group =
+                            dg_fn_count.get(&dg_pk).copied() == Some(1) && g.functions.len() == 1;
+                        let all_codes_named = hexes
                             .iter()
-                            .all(|hx| g.values.contains_key(&(st, en, mk_norm.clone(), hx.clone())))
-                        {
+                            .all(|hx| g.values.contains_key(&(st, en, mk_norm.clone(), hx.clone())));
+                        if all_codes_named || single_fn_group {
                             let vnames: HashMap<String, String> = hexes
                                 .iter()
-                                .map(|hx| {
-                                    (
-                                        hx.clone(),
-                                        g.values[&(st, en, mk_norm.clone(), hx.clone())].clone(),
-                                    )
+                                .filter_map(|hx| {
+                                    g.values
+                                        .get(&(st, en, mk_norm.clone(), hx.clone()))
+                                        .map(|vn| (hx.clone(), vn.clone()))
                                 })
                                 .collect();
                             Some((fn_name.clone(), vnames))
@@ -1024,11 +1040,9 @@ pub fn apply_transferred(con: &mut Connection, tidx: &HashMap<String, PackData>)
             let Some((n, vnames)) = matched else {
                 continue;
             };
-            let keep = if src != "derived" {
-                strip_unverified_note(cmt.as_deref())
-            } else {
-                ""
-            };
+            // Preserve comment-only override notes (e.g. cheat sheet descriptions) even when
+            // the function itself was still `derived`; strip only any unverified-source boilerplate.
+            let keep = strip_unverified_note(cmt.as_deref());
             let new_cmt = join_comments(&[Some(keep), Some(TRANSFER_NOTE)]);
             fupd.push((mark(&n), new_cmt, fpk));
 
@@ -1618,4 +1632,67 @@ pub fn relabel(
 
     let _ = constants::UNVERIFIED;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::defdb::schema;
+    use crate::untrimmed::{PackData, PackGroup};
+
+    #[test]
+    fn test_apply_transferred_single_function_group_preserves_comment_and_extra_values() {
+        let mut con = Connection::open_in_memory().unwrap();
+        con.execute_batch(schema::SCHEMA).unwrap();
+        con.execute_batch(
+            "CREATE TEMP TABLE dg_hash(dg_pk INTEGER PRIMARY KEY, hash TEXT);
+             INSERT INTO cafd VALUES(1, '000043AF', 16, 20, 0, '016_020_000', 'G020', 'FLM2', 'cafd.xml.gz');
+             INSERT INTO datagroup VALUES(1, 1, '3003', 'USER', 252, NULL, 'Lmm1', 'untrimmed');
+             INSERT INTO func VALUES(1, 1, 1, '3003', 0, 0, 251, 252, '11111111b', 'FF',
+                 'Lmm1_0_251_255', 'derived', 'G20,LCI', 'Welcome light 1/3 [FLM2_Sheet]', 'AA');
+             INSERT INTO val VALUES(1, 1, 0, 'AA', 1, NULL, 'wert_01 [default]', 'derived', 1);
+             INSERT INTO val VALUES(2, 1, 1, 'BB', 0, NULL, 'wert_02 [LCI]', 'derived', 1);",
+        )
+        .unwrap();
+
+        let h = untrimmed::layout_hash(&[(0, 251, "11111111b")]);
+        con.execute("INSERT INTO dg_hash VALUES(1, ?)", [&h])
+            .unwrap();
+
+        let mut g = PackGroup::default();
+        g.group_name = Some("Lmm1".into());
+        g.functions
+            .insert((0, 251, "11111111b".into()), "Lmm1_Data".into());
+        // Reference only knows code AA, not newer code BB
+        g.values
+            .insert((0, 251, "11111111b".into(), "AA".into()), "Wert_1".into());
+
+        let mut pack = PackData::default();
+        pack.groups.insert(("3003".into(), h), g);
+        let mut tidx = HashMap::new();
+        tidx.insert("000043AF".to_string(), pack);
+
+        apply_transferred(&mut con, &tidx).unwrap();
+
+        let (name, src, cmt): (String, String, String) = con
+            .query_row(
+                "SELECT name, name_source, comment FROM func WHERE pk=1",
+                [],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+            )
+            .unwrap();
+        assert_eq!(name, "Lmm1_Data (?)");
+        assert_eq!(src, "transferred");
+        assert!(cmt.starts_with("Welcome light 1/3 [FLM2_Sheet] | "));
+        assert!(cmt.contains(TRANSFER_NOTE));
+
+        let v1: String = con
+            .query_row("SELECT label FROM val WHERE pk=1", [], |r| r.get(0))
+            .unwrap();
+        let v2: String = con
+            .query_row("SELECT label FROM val WHERE pk=2", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(v1, "wert_01 Wert_1 [default]");
+        assert_eq!(v2, "wert_02 [LCI]");
+    }
 }

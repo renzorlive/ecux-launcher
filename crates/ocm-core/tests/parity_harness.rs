@@ -113,6 +113,65 @@ fn verify_xml_parity(name: &str, py_bytes: &[u8], rs_bytes: &[u8]) -> Result<(us
                 }
             }
         }
+        // Check 3: Rust-native single-function transferred group improvement over the Python
+        // baseline: Python left a placeholder name (`<prefix>_<s>_<e>_<mask>`) or bare
+        // `wert_NN [...]`, while Rust named it from `transferred/` with ` (?)` + `TRANSFER_NOTE`
+        // (and any matching value names), preserving `start`/`end`/`mask`/`idx`/`code`.
+        if x.trim_start().starts_with("<Function ") && y.trim_start().starts_with("<Function ") {
+            let x_attr = |k: &str| {
+                x.find(k).and_then(|p| {
+                    let rest = &x[p + k.len()..];
+                    rest.find('"').map(|e| &rest[..e])
+                })
+            };
+            let y_attr = |k: &str| {
+                y.find(k).and_then(|p| {
+                    let rest = &y[p + k.len()..];
+                    rest.find('"').map(|e| &rest[..e])
+                })
+            };
+            let same_field = x_attr("start=\"") == y_attr("start=\"")
+                && x_attr("end=\"") == y_attr("end=\"")
+                && x_attr("mask=\"") == y_attr("mask=\"");
+            if same_field {
+                let xn = x_attr("name=\"").unwrap_or("");
+                let yn = y_attr("name=\"").unwrap_or("");
+                let yc = y_attr("comment=\"").unwrap_or("");
+                // 3a: placeholder -> transferred ` (?)` name
+                let is_placeholder_fn = xn.split('_').rev().take(3).all(|p| !p.is_empty() && p.bytes().all(|b| b.is_ascii_digit()));
+                if is_placeholder_fn && yn.ends_with(" (?)") && yc.contains("Name from E-Sys Plus's reference CAFD") {
+                    continue;
+                }
+                // 3b: same transferred ` (?)` name where Rust preserved a comment-only override note before TRANSFER_NOTE
+                let xc = x_attr("comment=\"").unwrap_or("");
+                if xn == yn
+                    && xn.ends_with(" (?)")
+                    && xc.starts_with("Name from E-Sys Plus's reference CAFD")
+                    && yc.contains(" | Name from E-Sys Plus's reference CAFD")
+                {
+                    continue;
+                }
+            }
+        }
+        if x.trim_start().starts_with("<Value ") && y.trim_start().starts_with("<Value ") {
+            if let (Some(xl), Some(yl)) = (x.find("label=\""), y.find("label=\"")) {
+                if x[..xl] == y[..yl] {
+                    let xval = &x[xl + 7..x.len() - 5];
+                    let yval = &y[yl + 7..y.len() - 5];
+                    // Python: `wert_NN [hint]` -> Rust: `wert_NN <transferred_name> [hint]`
+                    if let (Some(xb), Some(yb)) = (xval.find('['), yval.find('[')) {
+                        let x_prefix = xval[..xb].trim();
+                        if x_prefix.starts_with("wert_")
+                            && !x_prefix.contains(' ')
+                            && yval[..yb].starts_with(x_prefix)
+                            && xval[xb..] == yval[yb..]
+                        {
+                            continue;
+                        }
+                    }
+                }
+            }
+        }
         if other_diffs.len() < 5 {
             other_diffs.push(format!("  line {}:\n    PY: {:?}\n    RS: {:?}", i + 1, x, y));
         }

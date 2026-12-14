@@ -1573,6 +1573,13 @@ pub fn cache_layouts(dbs: &[PathBuf], ids: &[String]) -> Result<HashMap<String, 
     Ok(out)
 }
 
+fn is_system_name(name: &str) -> bool {
+    matches!(
+        name.trim().to_ascii_uppercase().as_str(),
+        "TL_ID" | "CAF_ID" | "SIGNATURE"
+    )
+}
+
 /// Realign one CAFD id from `raw/` + `raw/byindex/` onto `layouts` and write `transferred/<CID>.tsv.gz`.
 pub fn realign_cid(
     root: &Path,
@@ -1735,6 +1742,11 @@ pub fn realign_cid(
             }
         }
 
+        let best_gname = gname
+            .into_iter()
+            .max_by(|(n1, c1), (n2, c2)| c1.cmp(c2).then_with(|| n2.cmp(n1)))
+            .map(|(n, _)| n);
+
         let best_fit_h = best.map(|((fit, _), h)| (fit, h));
         match best_fit_h {
             Some((fit, best_h)) if fit >= REF_FIT => {
@@ -1767,27 +1779,102 @@ pub fn realign_cid(
                         field_map.insert(k.clone(), (fn_name, vmap, ps.clone(), i));
                     }
                 }
-                let best_gname = gname
-                    .into_iter()
-                    .max_by(|(n1, c1), (n2, c2)| c1.cmp(c2).then_with(|| n2.cmp(n1)))
-                    .map(|(n, _)| n);
                 refs.entry(a.clone())
                     .or_default()
                     .push((best_h, ref_ver, field_map, best_gname));
                 *counts.entry("groups realigned").or_insert(0) += 1;
             }
-            Some((fit, _)) if fit >= 0.8 => {
-                *counts
-                    .entry("groups dropped just under REF_FIT (best fit 0.80-0.95)")
-                    .or_insert(0) += 1;
-                out_log(&format!(
-                    "  {cid_u} {a} reference {ref_ver}: best fit {fit:.3} < {REF_FIT}, dropped"
-                ));
-            }
             _ => {
-                *counts
-                    .entry("groups whose reference layout isn't in the definition DBs")
-                    .or_insert(0) += 1;
+                // Single-function datagroup fallback (e.g. 252-byte FLM2 Lmm*_Data / Staging1_Data,
+                // BDC LIC_*_DATA, ACSM5 Isa_Parameter_* tables): an index shift is impossible when
+                // both the reference and target layout have exactly 1 function, so newer Wert_*
+                // presets added after E-Sys Plus's reference should not drop the function name.
+                let single_ref_name = (size == 1)
+                    .then(|| {
+                        names
+                            .get(&0)
+                            .filter(|m| m.len() == 1)
+                            .and_then(|m| m.keys().next())
+                            .cloned()
+                    })
+                    .flatten()
+                    .filter(|n| !is_system_name(n) && !not_a_name_re().is_match(n));
+                let gname_ok = !best_gname.as_deref().is_some_and(is_system_name);
+
+                let mut matched_single = false;
+                if let (Some(fn_name), true) = (single_ref_name, gname_ok) {
+                    let one_fn: Vec<(&String, &Vec<LayoutFunc>)> = addr_layouts
+                        .iter()
+                        .filter(|(_, fs)| fs.len() == 1)
+                        .collect();
+                    let chosen: Option<&String> = if one_fn.len() == 1 {
+                        Some(one_fn[0].0)
+                    } else if one_fn.len() > 1 {
+                        let ref_codes: HashSet<&String> = vals
+                            .get(&0)
+                            .map(|m| {
+                                m.iter()
+                                    .filter_map(|(x, vn)| {
+                                        vn.as_deref().filter(|s| !s.is_empty()).map(|_| x)
+                                    })
+                                    .collect()
+                            })
+                            .unwrap_or_default();
+                        let mut scored: Vec<(usize, &String)> = one_fn
+                            .iter()
+                            .map(|(h, fs)| {
+                                let ov = fs[0].1.iter().filter(|x| ref_codes.contains(x)).count();
+                                (ov, *h)
+                            })
+                            .filter(|(ov, _)| *ov > 0)
+                            .collect();
+                        scored.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.cmp(b.1)));
+                        if scored.len() == 1 || (scored.len() > 1 && scored[0].0 > scored[1].0) {
+                            Some(scored[0].1)
+                        } else {
+                            None
+                        }
+                    } else {
+                        None
+                    };
+
+                    if let Some(best_h) = chosen {
+                        let (k, _cs, ps) = &addr_layouts[best_h][0];
+                        let mut vmap = HashMap::new();
+                        if let Some(m) = vals.get(&0) {
+                            for (x, vn_opt) in m {
+                                if let Some(vn) = vn_opt.as_deref().filter(|s| !s.is_empty()) {
+                                    vmap.insert(x.clone(), vn.to_string());
+                                }
+                            }
+                        }
+                        let mut field_map: HashMap<FieldKey, RefField> = HashMap::new();
+                        field_map.insert(k.clone(), (fn_name, vmap, ps.clone(), 0));
+                        refs.entry(a.clone())
+                            .or_default()
+                            .push((best_h.clone(), ref_ver.clone(), field_map, best_gname));
+                        *counts.entry("groups realigned").or_insert(0) += 1;
+                        matched_single = true;
+                    }
+                }
+
+                if !matched_single {
+                    match best_fit_h {
+                        Some((fit, _)) if fit >= 0.8 => {
+                            *counts
+                                .entry("groups dropped just under REF_FIT (best fit 0.80-0.95)")
+                                .or_insert(0) += 1;
+                            out_log(&format!(
+                                "  {cid_u} {a} reference {ref_ver}: best fit {fit:.3} < {REF_FIT}, dropped"
+                            ));
+                        }
+                        _ => {
+                            *counts
+                                .entry("groups whose reference layout isn't in the definition DBs")
+                                .or_insert(0) += 1;
+                        }
+                    }
+                }
             }
         }
     }
@@ -1813,10 +1900,19 @@ pub fn realign_cid(
                     let Some((cname, cvals, cprints, r_idx)) = field.get(k) else {
                         continue;
                     };
-                    if !cs.iter().all(|x| cvals.contains_key(x)) {
-                        continue;
-                    }
-                    if cs.len() <= FLAG_CODES {
+                    let single_fn_group = t_layout.len() == 1
+                        && addr_layouts[href].len() == 1
+                        && !is_system_name(cname)
+                        && !not_a_name_re().is_match(cname);
+                    let all_codes_named = cs.iter().all(|x| cvals.contains_key(x));
+                    if !all_codes_named {
+                        let single_ok = single_fn_group
+                            && (addr_layouts.len() == 1
+                                || cs.iter().any(|x| cvals.contains_key(x)));
+                        if !single_ok {
+                            continue;
+                        }
+                    } else if cs.len() <= FLAG_CODES && !single_fn_group {
                         let shared_rule = ps.iter().any(|p| cprints.contains(p));
                         if !(shared_rule
                             && same_neighbourhood(t_layout, t, &addr_layouts[href], *r_idx))
@@ -1826,7 +1922,7 @@ pub fn realign_cid(
                     }
                     let vs: Vec<(String, String)> = cs
                         .iter()
-                        .map(|x| (x.clone(), cvals[x].clone()))
+                        .filter_map(|x| cvals.get(x).map(|vn| (x.clone(), vn.clone())))
                         .collect();
                     got.insert((cname.clone(), vs));
                 }
@@ -3621,5 +3717,90 @@ mod tests {
             println!("STATS: {l}");
         }
         assert!(lines[0].starts_with("BMW's own names: "));
+    }
+
+    #[test]
+    fn test_realign_single_function_data_table_group_with_extra_values() {
+        let tmp = TempDir::new().unwrap();
+        let root = tmp.path();
+        const CID: &str = "000043AF";
+
+        // Reference byindex has 1 function in 3003 (Lmm1_Data) with 2 known P codes and 3 newer A codes,
+        // plus a SYSTEM group 37EF (TL_ID) and a reserved group 30FF (UNBELEGT) which must stay excluded.
+        let mut byidx: ByIndexData = BTreeMap::new();
+        let mut e3003 = ByIndexEntry::default();
+        e3003.group_name = Some("Lmm1".into());
+        e3003.func_names.insert(0, "Lmm1_Data".into());
+        e3003
+            .param_names
+            .entry(0)
+            .or_default()
+            .insert("AA".into(), "Wert_1".into());
+        e3003
+            .param_names
+            .entry(0)
+            .or_default()
+            .insert("BB".into(), "Wert_2".into());
+        e3003
+            .absent
+            .entry(0)
+            .or_default()
+            .extend(["CC".into(), "DD".into(), "EE".into()]);
+        byidx.insert(("3003".into(), "120_068_000".into()), e3003);
+
+        let mut e_sys = ByIndexEntry::default();
+        e_sys.group_name = Some("TL_ID".into());
+        e_sys.func_names.insert(0, "TL_ID".into());
+        e_sys.absent.entry(0).or_default().insert("01".into());
+        byidx.insert(("37EF".into(), "120_068_000".into()), e_sys);
+
+        let mut e_res = ByIndexEntry::default();
+        e_res.group_name = Some("reserved".into());
+        e_res.func_names.insert(0, "UNBELEGT".into());
+        e_res.absent.entry(0).or_default().insert("00".into());
+        byidx.insert(("30FF".into(), "120_068_000".into()), e_res);
+
+        save_index(&byindex_dir(root).join(format!("{CID}.tsv.gz")), &byidx).unwrap();
+
+        let db_path = root.join("defs.sqlite");
+        {
+            let con = Connection::open(&db_path).unwrap();
+            con.execute_batch(
+                "CREATE TABLE cafd(pk INTEGER PRIMARY KEY, cafd_id TEXT, version TEXT);
+                 CREATE TABLE datagroup(pk INTEGER PRIMARY KEY, cafd_pk INT, address TEXT, name TEXT, name_source TEXT);
+                 CREATE TABLE func(pk INTEGER PRIMARY KEY, cafd_pk INT, dg_pk INT, address TEXT, idx INT, start INT, end INT, mask TEXT, name TEXT, name_source TEXT);
+                 CREATE TABLE rule(id INTEGER PRIMARY KEY, raw TEXT);
+                 CREATE TABLE val(pk INTEGER PRIMARY KEY, func_pk INT, idx INT, hex TEXT, rule_id INT, label TEXT, label_source TEXT);
+                 INSERT INTO cafd VALUES(1, '000043AF', '016_020_000');
+                 INSERT INTO datagroup VALUES(1, 1, '3003', 'Lmm1', 'untrimmed');
+                 INSERT INTO func VALUES(1, 1, 1, '3003', 0, 0, 251, '11111111b', 'Lmm1_0_251_255', 'derived');
+                 INSERT INTO val VALUES(1, 1, 0, 'AA', NULL, 'wert_01', 'derived');
+                 INSERT INTO val VALUES(2, 1, 1, 'CC', NULL, 'wert_02', 'derived');
+                 INSERT INTO val VALUES(3, 1, 2, 'FF', NULL, 'wert_03', 'derived');
+                 INSERT INTO datagroup VALUES(2, 1, '37EF', 'TL_ID', 'native');
+                 INSERT INTO func VALUES(2, 1, 2, '37EF', 0, 0, 4, '11111111b', 'TL_ID', 'native');
+                 INSERT INTO val VALUES(4, 2, 0, '01', NULL, 'wert_01', 'derived');
+                 INSERT INTO datagroup VALUES(3, 1, '30FF', NULL, NULL);
+                 INSERT INTO func VALUES(3, 1, 3, '30FF', 0, 0, 0, '11111111b', '30FF_0_0_255', 'derived');
+                 INSERT INTO val VALUES(5, 3, 0, '00', NULL, 'wert_01', 'derived');",
+            )
+            .unwrap();
+        }
+
+        realign(root, &[db_path], Some(&set_of(&[CID])), |_| {}).unwrap();
+        let tr = load_pack(&transferred_dir(root).join(format!("{CID}.tsv.gz"))).unwrap();
+        let h = layout_hash(&[(0, 251, "11111111b")]);
+        let g = &tr.groups[&("3003".into(), h)];
+        assert_eq!(g.functions[&(0, 251, "11111111b".into())], "Lmm1_Data");
+        assert_eq!(
+            g.values.get(&(0, 251, "11111111b".into(), "AA".into())).map(String::as_str),
+            Some("Wert_1")
+        );
+        // SYSTEM and reserved single-function groups must not get F rows from the fallback
+        assert!(tr
+            .groups
+            .iter()
+            .filter(|((a, _), _)| a == "37EF" || a == "30FF")
+            .all(|(_, g)| g.functions.is_empty()));
     }
 }

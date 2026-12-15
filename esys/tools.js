@@ -650,7 +650,9 @@
     }
     if (dtc) {
       p.add(Sw.Box.createVerticalStrut(10));
-      p.add(toolButton("dtc", "DTC", dtcIcon(32), "Read and clear fault codes", function () { openTool("dtc", dtc.build); }));
+      p.add(toolButton("dtc", "DTC", dtcIcon(32), "Read and clear fault codes", function () {
+        openTool("dtc", style && style.dtcView ? function () { return style.dtcView(dtc); } : dtc.build);
+      }));
     }
     p.add(Sw.Box.createVerticalGlue());
     return p;

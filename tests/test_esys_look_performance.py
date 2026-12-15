@@ -56,6 +56,10 @@ class LaunchFeatures(unittest.TestCase):
         # tools.js loads ecux_tools.js only when it sits beside it
         self.assertTrue(os.path.isfile(os.path.join(config.ESYS_SCRIPTS, "ecux_tools.js")))
 
+    def test_ecux_fault_code_page_ships_next_to_the_tools(self):
+        # ecux_tools.js builds the fault code page from ecux_dtc.js (esys/test_ecux_dtc.js renders it without a car)
+        self.assertTrue(os.path.isfile(os.path.join(config.ESYS_SCRIPTS, "ecux_dtc.js")))
+
 
 if __name__ == "__main__":
     unittest.main()

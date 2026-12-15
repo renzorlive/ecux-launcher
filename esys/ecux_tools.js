@@ -312,6 +312,45 @@
     });
   }
 
+  // The navy band: title, one line under it, and the page's actions on the right (the main one last).
+  // Returns {panel, title, sub} so a page can change the line under the title.
+  function makeBand(titleText, subText, actions) {
+    var band = new Sw.JPanel(new Awt.BorderLayout(16, 0));
+    band.setOpaque(false);
+    band.setBorder(plate());
+    var title = new Sw.JLabel(titleText);
+    title.putClientProperty("FlatLaf.styleClass", "h2");
+    title.setForeground(new Color(NAVY_TEXT));
+    var sub = new Sw.JLabel(subText);
+    sub.setForeground(new Color(NAVY_MUTED));
+    var words = new Sw.JPanel(new Awt.BorderLayout(0, 3));
+    words.setOpaque(false);
+    words.add(title, Awt.BorderLayout.NORTH);
+    words.add(sub, Awt.BorderLayout.CENTER);
+    band.add(words, Awt.BorderLayout.CENTER);
+    if (actions && actions.length) {
+      var slot = new Sw.JPanel(new Awt.GridBagLayout());   // centred vertically in the band
+      slot.setOpaque(false);
+      actions.forEach(function (b, i) {
+        var k = new Awt.GridBagConstraints();
+        k.gridx = i; k.insets = new Awt.Insets(0, i ? 8 : 0, 0, 0);
+        slot.add(b, k);
+      });
+      band.add(slot, Awt.BorderLayout.EAST);
+    }
+    return { panel: band, title: title, sub: sub };
+  }
+  // secondary buttons on the navy band: quiet, light on dark
+  function onNavy(b, isDanger) {
+    styled(b, isDanger
+      ? "background: #1F2937; foreground: #FCA5A5; hoverBackground: #3A1F24; pressedBackground: #4A242B; borderColor: #5C2B31; focusedBorderColor: #9DBBF7"
+      : "background: #1F2937; foreground: #E8EDF5; hoverBackground: #2A3649; pressedBackground: #334155; borderColor: #334155; focusedBorderColor: #9DBBF7");
+    // off (e.g. Save report before a read): dimmed on the navy, not E-Sys's light disabled button
+    styled(b, String(b.getClientProperty("FlatLaf.style")) + "; disabledBackground: #182030; disabledText: #5B6779; disabledBorderColor: #243044");
+    b.setBackground(new Color(0x1F2937));
+    b.setForeground(new Color(isDanger ? 0xFCA5A5 : 0xE8EDF5));
+  }
+
   // Page layout:  [ navy band: title, one line          main action ]
   //                 controls (left-aligned, a hairline under them)
   //                 the tool's tables
@@ -325,26 +364,8 @@
     var go = t.action ? of(panel, Sw.JButton, t.action)[0] : null;
     parent.remove(panel);
 
-    var band = new Sw.JPanel(new Awt.BorderLayout(16, 0));
-    band.setOpaque(false);
-    band.setBorder(plate());
-    var title = new Sw.JLabel(t.title);
-    title.putClientProperty("FlatLaf.styleClass", "h2");
-    title.setForeground(new Color(NAVY_TEXT));
-    var sub = new Sw.JLabel(t.sub);
-    sub.setForeground(new Color(NAVY_MUTED));
-    var words = new Sw.JPanel(new Awt.BorderLayout(0, 3));
-    words.setOpaque(false);
-    words.add(title, Awt.BorderLayout.NORTH);
-    words.add(sub, Awt.BorderLayout.CENTER);
-    band.add(words, Awt.BorderLayout.CENTER);
-    if (go) {                                   // the page's main action, always in the same place
-      go.getParent().remove(go);
-      var slot = new Sw.JPanel(new Awt.GridBagLayout());   // centred vertically in the band
-      slot.setOpaque(false);
-      slot.add(go);
-      band.add(slot, Awt.BorderLayout.EAST);
-    }
+    if (go) go.getParent().remove(go);           // the page's main action, always in the same place: the band
+    var band = makeBand(t.title, t.sub, go ? [go] : []).panel;
 
     // the controls on the page itself, no frame: a hairline separates them from the results
     var strip = panel;
@@ -466,6 +487,13 @@
     }
   }
 
+  var ecuxDtc = null;
+  // what ECUX's own pages share with this file's look
+  var helpers = {
+    dark: dark, text: text, muted: muted, line: line, accent: accent, makeBand: makeBand, primary: primary,
+    onNavy: onNavy, danger: danger, hint: hint, wrapRenderers: wrapRenderers
+  };
+
   return {
     barName: "ECUX",
     sectionBg: function (esysGrey) { return modern() ? ui("Panel.background", esysGrey) : esysGrey; },
@@ -473,6 +501,21 @@
       try { entry(id, panel, button, label); } catch (e) { log("ECUX look for the tool '" + id + "' stopped: " + e); }
     },
     mark: function (button, on) { try { return mark(button, on); } catch (e) { return false; } },
-    view: view
+    view: view,
+    // ECUX's own fault code page (esys/ecux_dtc.js), on DTC's reading and clearing (esys/dtc.js)
+    dtcView: function (dtc) {
+      try {
+        if (!ecuxDtc) {
+          var f = new java.io.File(new java.io.File(String(java.lang.System.getProperty("ocm.agent"))).getParentFile(), "ecux_dtc.js");
+          ecuxDtc = load(f.getPath())({ log: log, dtc: dtc, ui: helpers });
+        }
+        return ecuxDtc.build();
+      } catch (e) {
+        log("ECUX fault code page not built, DTC's own page instead: " + e);
+        return dtc.build();
+      }
+    },
+    helpers: function () { return helpers; },
+    dtcPage: function () { return ecuxDtc; }          // for esys/test_ecux_dtc.js
   };
 });

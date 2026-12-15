@@ -52,6 +52,10 @@ class LaunchFeatures(unittest.TestCase):
     def test_theme_script_ships_next_to_the_agent(self):
         self.assertTrue(os.path.isfile(os.path.join(config.ESYS_SCRIPTS, "theme.js")))
 
+    def test_ecux_tools_look_ships_next_to_the_tools(self):
+        # tools.js loads ecux_tools.js only when it sits beside it
+        self.assertTrue(os.path.isfile(os.path.join(config.ESYS_SCRIPTS, "ecux_tools.js")))
+
 
 if __name__ == "__main__":
     unittest.main()

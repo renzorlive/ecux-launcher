@@ -18,6 +18,16 @@
   var BAR_NAME = "OpenLauncher";
   var log = api.log;
 
+  // ECUX: the product's own look for this section and its tools (esys/ecux_tools.js, not part of OpenCAFDMap)
+  var style = null;
+  try {
+    var styleFile = new File(new File(String(System.getProperty("ocm.agent"))).getParentFile(), "ecux_tools.js");
+    if (styleFile.isFile()) style = load(styleFile.getPath())({ log: log, dark: darkMode });
+    if (style) BAR_NAME = style.barName;
+  } catch (eS) {
+    log("ECUX look for the tools not loaded: " + eS);
+  }
+
   var DEF_DIR = api.defDir;
   var CAF_DIR = System.getProperty("ocm.cafdir") ? String(System.getProperty("ocm.cafdir")) : null;
 
@@ -452,7 +462,7 @@
   var views = {};
   function openTool(id, build) {
     try {
-      if (!views[id]) views[id] = build();
+      if (!views[id]) { views[id] = build(); if (style) style.view(views[id]); }
       showView(views[id]);
       selectTool(id);
     } catch (e) {
@@ -568,6 +578,7 @@
   // name below it. The open tool gets E-Sys's selection mark (lowered bevel + 2/3 px padding, OutlookView.selectButton).
   var toolIcons = {}, selectedTool = null;
   function markIcon(b, on) {
+    if (style && style.mark(b, on)) return;
     b.setBorder(on ? Sw.BorderFactory.createCompoundBorder(Sw.BorderFactory.createBevelBorder(Sw.border.BevelBorder.LOWERED),
                                                            Sw.BorderFactory.createEmptyBorder(2, 3, 2, 3))
                    : Sw.BorderFactory.createEmptyBorder());
@@ -615,6 +626,7 @@
     p.add(Sw.Box.createVerticalStrut(2));
     p.add(l);
     if (id) toolIcons[id] = b;
+    if (style) style.entry(id, p, b, l);
     return p;
   }
 
@@ -657,7 +669,8 @@
       try {
         try { ob.removeBar(BAR_NAME); } catch (eR) {}        // hot reload: replace our earlier bar
         outlook = ob;
-        ob.addBar(BAR_NAME, sectionPanel(darkMode() ? new Awt.Color(0x3C, 0x3F, 0x41) : new Awt.Color(0xA0, 0xA0, 0xA3)));
+        var grey = darkMode() ? new Awt.Color(0x3C, 0x3F, 0x41) : new Awt.Color(0xA0, 0xA0, 0xA3);
+        ob.addBar(BAR_NAME, sectionPanel(style ? style.sectionBg(grey) : grey));
         installed = true;
         log("OpenLauncher section added to E-Sys (Compare NCD" + (cheat ? ", Cheat Sheet" : "") + (faHelper ? ", FA Helper" : "") +
             (dtc ? ", DTC" : "") + ")");
@@ -685,6 +698,7 @@
     install();
     trackSelection();
     if (cheat) cheat.tick();
+    if (style && cheat && cheat.view) style.view(cheat.view());
   }
 
   return { tick: tick, compare: compare, writeDiff: writeDiff };

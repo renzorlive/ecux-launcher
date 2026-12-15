@@ -192,7 +192,7 @@
           g.setFont(x.getFont());
           g.setColor(muted());
           var fm = g.getFontMetrics(), vr = x.getVisibleRect();
-          g.drawString(msg, Math.max(vr.x + 8, vr.x + (vr.width - fm.stringWidth(msg)) / 2), vr.y + 44 + fm.getAscent());
+          g.drawString(msg, vr.x + 12, vr.y + 36 + fm.getAscent());
         } finally { g.dispose(); }
       }
     }));
@@ -214,22 +214,16 @@
   // Each tool's captioned panel: its title, one line on what it does, and what the page needs beyond the common look.
   var HEADS = {
     "Compare Net Coding Data (Open CAFD Map)": {
-      title: "Compare NCD", sub: "Two coding files side by side, with names. What differs is marked.", left: true,
+      title: "Compare NCD", sub: "Two coding files side by side, with names. What differs is marked.", left: true, action: "Compare",
       prep: function (panel, pg) {
         of(panel, Sw.JTextField).forEach(function (f) {
           width(f, 560);
           f.putClientProperty("JTextField.placeholderText", "An .ncd file: Browse, or paste its path");
         });
-        // the main action last on its row: [file] [Browse] [Differences only] [Compare], Save diff below it
-        var go = of(panel, Sw.JButton, "Compare")[0], only = of(panel, Sw.JCheckBox, "Differences only")[0];
-        if (go && only) {
-          var gx = 0;
-          regrid(go, function (k) { gx = k.gridx; });
-          regrid(only, function (k) { var t = k.gridx; k.gridx = gx; gx = t; });
-          regrid(go, function (k) { k.gridx = gx; });
-          var d = go.getPreferredSize();
-          go.setPreferredSize(new Awt.Dimension(d.width + 28, d.height));
-        }
+        // Compare moves up into the band: Differences only takes its place, above Clear
+        var go = of(panel, Sw.JButton, "Compare")[0], only = of(panel, Sw.JCheckBox, "Differences only")[0], gx = -1;
+        regrid(go, function (k) { gx = k.gridx; });
+        if (gx >= 0) regrid(only, function (k) { k.gridx = gx; });
         var saved = of(panel, Sw.JButton, "Save diff")[0];
         var done = function () { return saved && saved.isEnabled(); };
         var tables = of(pg, Sw.JTable);
@@ -251,6 +245,7 @@
     },
     "FA / VO Helper (Open CAFD Map)": {
       title: "FA Helper", sub: "Edit the vehicle order. Options are checked against the type key and your psdzdata.", left: true,
+      action: "Read from E-Sys",
       prep: function (panel, pg) {
         of(panel, Sw.JComboBox).filter(function (b) { return b.isEditable(); }).forEach(function (b) { width(b, 420); });
         var save = of(pg, Sw.JButton, "Save FA as...")[0];
@@ -275,7 +270,7 @@
       }
     },
     "DTC": {
-      title: "Fault codes", sub: "Read the car's faults, and clear them after coding.", left: true,
+      title: "Fault codes", sub: "Read the car's faults, and clear them after coding.", left: true, action: "Read faults",
       prep: function (panel, pg) {
         of(panel, Sw.JTextField).forEach(function (f) { width(f, 260); });
         of(pg, Sw.JTable).forEach(function (t) { hint(t, function () { return "Each module and its faults show up here after Read faults."; }, noRows(t)); });
@@ -297,38 +292,74 @@
     return out;
   }
 
-  function card() { return new (Java.type("com.formdev.flatlaf.ui.FlatLineBorder"))(new Awt.Insets(6, 6, 6, 6), line(), 1, 12); }
+  // ECUX's navy (the launcher's cards, ocm/brand.py THEME): the one strong element on a tool's page, so the page reads
+  // as ECUX's next to E-Sys's grey modules. Everything under it stays quiet.
+  var NAVY = 0x111827, NAVY_TEXT = 0xE8EDF5, NAVY_MUTED = 0x9AA7BA, RADIUS = 12;
+
+  // a rounded navy plate, painted by the band's border (before its children): no panel subclass needed
+  function plate() {
+    return new Sw.border.Border({
+      getBorderInsets: function () { return new Awt.Insets(12, 16, 12, 12); },
+      isBorderOpaque: function () { return false; },
+      paintBorder: function (c, g0, x, y, w, h2) {
+        var g = g0.create();
+        try {
+          g.setRenderingHint(Awt.RenderingHints.KEY_ANTIALIASING, Awt.RenderingHints.VALUE_ANTIALIAS_ON);
+          g.setColor(new Color(NAVY));
+          g.fill(new Awt.geom.RoundRectangle2D.Double(x, y, w, h2, RADIUS, RADIUS));
+        } finally { g.dispose(); }
+      }
+    });
+  }
+
+  // Page layout:  [ navy band: title, one line          main action ]
+  //                 controls (left-aligned, a hairline under them)
+  //                 the tool's tables
   function header(panel, t) {
     var parent = panel.getParent();
     if (!parent) return;
-    // where the panel sits in its page, read before it moves into the frame
+    // where the panel sits in its page, read before it moves
     var lay = parent.getLayout();
     var where = lay instanceof Awt.BorderLayout ? lay.getConstraints(panel) : null;
     var at = java.util.Arrays.asList(parent.getComponents()).indexOf(panel);
+    var go = t.action ? of(panel, Sw.JButton, t.action)[0] : null;
     parent.remove(panel);
-    var framed = panel;
-    if (t.left) {
-      // the controls at their own width, left-aligned: fields stop at a readable width and the buttons stay beside
-      // them, instead of on the far side of a wide window
-      framed = new Sw.JPanel(new Awt.BorderLayout());
-      framed.setOpaque(false);
-      framed.add(panel, Awt.BorderLayout.WEST);
-      panel.setBorder(null);
-    }
-    framed.setBorder(card());
+
+    var band = new Sw.JPanel(new Awt.BorderLayout(16, 0));
+    band.setOpaque(false);
+    band.setBorder(plate());
     var title = new Sw.JLabel(t.title);
     title.putClientProperty("FlatLaf.styleClass", "h2");
+    title.setForeground(new Color(NAVY_TEXT));
     var sub = new Sw.JLabel(t.sub);
-    sub.setForeground(muted());
-    var head = new Sw.JPanel(new Awt.BorderLayout(0, 2));
-    head.setOpaque(false);
-    head.setBorder(Sw.BorderFactory.createEmptyBorder(2, 2, 10, 2));
-    head.add(title, Awt.BorderLayout.NORTH);
-    head.add(sub, Awt.BorderLayout.CENTER);
-    var box = new Sw.JPanel(new Awt.BorderLayout());
+    sub.setForeground(new Color(NAVY_MUTED));
+    var words = new Sw.JPanel(new Awt.BorderLayout(0, 3));
+    words.setOpaque(false);
+    words.add(title, Awt.BorderLayout.NORTH);
+    words.add(sub, Awt.BorderLayout.CENTER);
+    band.add(words, Awt.BorderLayout.CENTER);
+    if (go) {                                   // the page's main action, always in the same place
+      go.getParent().remove(go);
+      var slot = new Sw.JPanel(new Awt.GridBagLayout());   // centred vertically in the band
+      slot.setOpaque(false);
+      slot.add(go);
+      band.add(slot, Awt.BorderLayout.EAST);
+    }
+
+    // the controls on the page itself, no frame: a hairline separates them from the results
+    var strip = panel;
+    if (t.left) {
+      strip = new Sw.JPanel(new Awt.BorderLayout());
+      strip.setOpaque(false);
+      strip.add(panel, Awt.BorderLayout.WEST);   // at their own width: fields stay readable, buttons beside them
+    }
+    panel.setBorder(null);
+    strip.setBorder(Sw.BorderFactory.createCompoundBorder(Sw.BorderFactory.createMatteBorder(0, 0, 1, 0, line()),
+                                                          Sw.BorderFactory.createEmptyBorder(8, 0, 8, 0)));
+    var box = new Sw.JPanel(new Awt.BorderLayout(0, 4));
     box.setOpaque(false);
-    box.add(head, Awt.BorderLayout.NORTH);
-    box.add(framed, Awt.BorderLayout.CENTER);
+    box.add(band, Awt.BorderLayout.NORTH);
+    box.add(strip, Awt.BorderLayout.CENTER);
     if (where !== null) parent.add(box, where); else parent.add(box, at);
     // the page's own 4 px edge: roomier, like the launcher's pages
     var pb = parent.getBorder();
@@ -369,10 +400,23 @@
     });
   }
 
+  // Buttons by role. Colours are given to FlatLaf as a style with fixed values: colours read from the theme are
+  // UIResources, which FlatLaf treats as "not set" on a button (that drew black text on the blue).
+  function styled(b, css) {
+    try { b.putClientProperty("FlatLaf.style", css); } catch (e) { log("ECUX look: button style: " + e); }
+  }
   function primary(b) {
-    b.setBackground(ui("Button.default.background", accent()));
-    b.setForeground(ui("Button.default.foreground", Color.WHITE));
-    b.setFont(b.getFont().deriveFont(Awt.Font.BOLD));
+    b.setBackground(new Color(0x2F6FEB));       // plain colours first, in case this FlatLaf refuses the style
+    b.setForeground(new Color(0xFFFFFF));
+    styled(b, "background: #2F6FEB; foreground: #FFFFFF; hoverBackground: #4A82F0; pressedBackground: #2458C4;" +
+              " focusedBackground: #2F6FEB; borderColor: #2F6FEB; focusedBorderColor: #9DBBF7; font: bold");
+    var d = b.getPreferredSize();
+    b.setPreferredSize(new Awt.Dimension(Math.max(d.width + 24, 112) | 0, Math.max(d.height, 30) | 0));
+  }
+  function danger(b) {
+    styled(b, dark()
+      ? "foreground: #F87171; background: #00000000; hoverBackground: #3A1F24; pressedBackground: #4A242B; borderColor: #5C2B31"
+      : "foreground: #B42318; background: #00000000; hoverBackground: #FDECEA; pressedBackground: #FAD7D2; borderColor: #EFC2BC");
   }
 
   // Only inside a tool's own page (the panel holding its captioned controls): the Cheat Sheet's page sits beside
@@ -380,12 +424,16 @@
   function page(root) {
     all(root).forEach(function (c) {
       if (!(c instanceof Sw.JComponent)) return;
-      if (c instanceof Sw.JTable) wrapRenderers(c);
+      if (c instanceof Sw.JTable) {
+        wrapRenderers(c);
+        var hr = c.getTableHeader() ? c.getTableHeader().getDefaultRenderer() : null;
+        if (hr instanceof Sw.JLabel) hr.setHorizontalAlignment(Sw.SwingConstants.LEADING);   // headers line up with the cells
+      }
       if (c instanceof Sw.JLabel && SEMIBOLD[String(c.getText())]) c.putClientProperty("FlatLaf.styleClass", "semibold");
       if (c instanceof Sw.JButton) {
         var txt = String(c.getText() || "");
         if (PRIMARY[txt]) primary(c);
-        else if (DANGER[txt]) c.setForeground(dark() ? new Color(0xF87171) : new Color(0xB42318));
+        else if (DANGER[txt]) danger(c);
         else if (txt === "...") c.setText("Browse");
       }
       // a "Search" label next to its field: the field says it instead
